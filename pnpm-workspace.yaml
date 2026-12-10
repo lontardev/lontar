@@ -1,0 +1,33 @@
+allowBuilds:
+  "@parcel/watcher": true
+  "@swc/core": true
+  esbuild: true
+  msgpackr-extract: true
+# typescript-eslint@8.70.0 was published 2026-09-07T18:15-18:16Z, within the active
+# minimumReleaseAge cutoff policy. This exclusion allows the exact pinned version.
+minimumReleaseAgeExclude:
+  - "@typescript-eslint/eslint-plugin@8.70.0"
+  - "@typescript-eslint/parser@8.70.0"
+  - "@typescript-eslint/project-service@8.70.0"
+  - "@typescript-eslint/scope-manager@8.70.0"
+  - "@typescript-eslint/tsconfig-utils@8.70.0"
+  - "@typescript-eslint/type-utils@8.70.0"
+  - "@typescript-eslint/types@8.70.0"
+  - "@typescript-eslint/typescript-estree@8.70.0"
+  - "@typescript-eslint/utils@8.70.0"
+  - "@typescript-eslint/visitor-keys@8.70.0"
+  - typescript-eslint@8.70.0
+# @effect/cli@0.77.2 depends on toml ^4.3.0, which GHSA-h895-cgqg-jf52 (prototype
+# pollution) and three quadratic-time advisories affect; 5.0.1 fixes all four.
+# @effect/cli only calls toml.parse(content), and 5.0's one breaking change
+# (out-of-range integers now throw) does not touch that call. Remove this once
+# @effect/cli depends on toml 5.
+overrides:
+  "@effect/cli>toml": 5.0.1
+  # @swc/cli@0.8.2 depends on minimatch ^9.0.3, which GHSA-g3hv-75wg-m249 (globparts
+  # amplification, fixed in 11.0.1) affects. The droplet installs devDependencies
+  # and runs swc on every deploy. @swc/cli only calls minimatch(filename, pattern)
+  # for .swcrc only/ignore, an API 11 keeps. 11.0.10 also fixes GHSA-3924-r96c-gp9w
+  # (matcher-cache poisoning by a __proto__ options key; 11.0.6 to 11.0.9 affected).
+  # Remove this once @swc/cli depends on minimatch >= 11.0.10.
+  "@swc/cli>minimatch": 11.0.10

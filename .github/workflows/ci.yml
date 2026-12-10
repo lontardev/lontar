@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Spec section 10: the suite runs against a real Postgres, never a mock, so the
+    # SQL predicates and every CHECK/FK constraint are exercised as shipped.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lontar
+          POSTGRES_PASSWORD: lontar
+          POSTGRES_DB: lontar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lontar"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      LONTAR_DATABASE_URL: postgresql://lontar:lontar@localhost:5432/lontar
+      LONTAR_TEST_DATABASE_URL: postgresql://lontar:lontar@localhost:5432/lontar_test
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.3.4
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The suite truncates and re-migrates, but the database itself must exist.
+      - name: Create the test database
+        run: psql "$LONTAR_DATABASE_URL" -c 'CREATE DATABASE lontar_test'
+
+      # lint is not optional decoration here: `no-restricted-imports` confining
+      # `unsafeMakeSpaceScope` to the resolver is the enforcement of lontar's space
+      # isolation, and it only runs when something runs it.
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm test:coverage

@@ -1,0 +1,22 @@
+[Unit]
+Description=lontar nightly encrypted backup to Cloudflare R2
+Requires=postgresql.service
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lontar
+Group=lontar
+EnvironmentFile=/etc/lontar/env
+EnvironmentFile=/etc/lontar/backup.env
+ExecStart=/srv/lontar/ops/lontar-backup
+# A oneshot has no start timeout by default: a hung pg_dump or rclone would
+# hold the unit "activating" forever, and the timer cannot start the next night
+# while it is. An hour is far past a real run; past it the unit fails, visibly.
+TimeoutStartSec=1h
+StateDirectory=lontar
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

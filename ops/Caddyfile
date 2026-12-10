@@ -1,0 +1,6 @@
+# Rendered into /etc/caddy/Caddyfile by the runbook, which replaces the
+# placeholder on the site-address line below with the server's name. Caddy
+# obtains and renews the certificate.
+LONTAR_DOMAIN {
+	reverse_proxy 127.0.0.1:8787
+}

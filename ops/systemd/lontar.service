@@ -1,0 +1,23 @@
+[Unit]
+Description=lontar HTTP MCP server
+Requires=postgresql.service
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=lontar
+Group=lontar
+EnvironmentFile=/etc/lontar/env
+WorkingDirectory=/srv/lontar
+ExecStart=/usr/bin/node /srv/lontar/dist/http/main.js
+Restart=always
+RestartSec=2
+# /var/lib/lontar holds the backup stamp /healthz reads.
+StateDirectory=lontar
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

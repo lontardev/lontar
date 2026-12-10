@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the lontar backup nightly
+
+[Timer]
+# 19:00 UTC is 02:00 in Jakarta: after the day's sessions, before the next.
+OnCalendar=*-*-* 19:00:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

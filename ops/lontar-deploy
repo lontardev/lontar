@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# lontar-deploy <sha>: deploy a commit on main's first-parent line.
+# Design: docs/superpowers/specs/2026-12-02-lontar-tag-deploy-design.md (§4.5).
+#
+# This script runs as ROOT through sudo, and its argument is the only input
+# that crosses from GitHub. Root does only what needs root: every git, pnpm,
+# node, tar, touch and rm runs as lontar.
+#
+# LONTAR_DEPLOY_ROOT is for tests only: it moves every path under a temp
+# directory. On the droplet, sudo's env_reset removes it.
+set -euo pipefail
+# The [0-9a-f] ranges below, and every child, must not depend on the caller's
+# locale.
+export LC_ALL=C
+
+root="${LONTAR_DEPLOY_ROOT:-}"
+link="$root/srv/lontar"
+releases="$root/srv/lontar-releases"
+repo="$releases/repo.git"
+lock="$root/run/lontar-deploy.lock"
+units_dir="$root/etc/systemd/system"
+caddyfile="$root/etc/caddy/Caddyfile"
+installed_script="$root/usr/local/sbin/lontar-deploy"
+domain=me.lontar.dev
+env_file="$root/etc/lontar/env"
+# In a release directory: its build and migration finished.
+marker_name=.lontar-release-complete
+
+say() {
+  printf 'lontar-deploy: %s\n' "$1" >&2
+}
+
+die() {
+  say "$1"
+  exit 1
+}
+
+# fd 9 holds the lock: closed here, so no child running as lontar inherits it.
+as_lontar() {
+  runuser -u lontar -- "$@" 9>&-
+}
+
+# Step 1. The rejected argument is never echoed.
+[ "$#" -eq 1 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] ||
+  die "refused: argument is not a commit sha (40 lowercase hex characters)"
+sha="$1"
+
+# Step 2. The lock lasts as long as fd 9 stays open.
+exec 9>"$lock"
+flock -n 9 || die "another deploy is running"
+
+# The running release's sha, or empty on a first install.
+if [ -L "$link" ]; then
+  running="$(basename "$(readlink "$link")")"
+  [[ "$running" =~ ^[0-9a-f]{40}$ ]] || die "$link does not point at a release directory"
+elif [ -e "$link" ]; then
+  die "$link is not a symlink; run the cutover in docs/ops/personal-server.md first"
+else
+  running=""
+fi
+
+# Step 3. The workflow checks this too; the key's limits must hold without it.
+as_lontar git -C "$repo" fetch origin '+refs/heads/main:refs/heads/main'
+# First-parent only: a merge commit also makes its branch's commits ancestors of
+# main, though main never held them. Captured first, so that a failed listing
+# stops the deploy and no early match can kill git with SIGPIPE.
+first_parents="$(as_lontar git -C "$repo" rev-list --first-parent refs/heads/main)" ||
+  die "cannot list main's first-parent line"
+grep -qxF "$sha" <<<"$first_parents" ||
+  die "refused: $sha is not on main's first-parent line"
+
+# Step 4. A rollback is <sha> being a strict ancestor of the running release.
+rollback=0
+if [ -n "$running" ] && [ "$running" != "$sha" ]; then
+  ancestry=0
+  as_lontar git -C "$repo" merge-base --is-ancestor "$sha" "$running" || ancestry=$?
+  case "$ancestry" in
+    0) rollback=1 ;;
+    1) ;;
+    *) die "cannot compare $sha with the running release $running" ;;
+  esac
+fi
+
+# Root only reads and compares: installing from a lontar-owned tree would let
+# lontar decide what root installs.
+differences=()
+
+# compare <commit path> <installed path> <filter command...>
+# A path missing from the commit, a missing installed copy and different bytes
+# all count as a difference.
+compare() {
+  local path="$1" installed="$2"
+  shift 2
+  if ! as_lontar git -C "$repo" show "$sha:$path" | "$@" | cmp -s - "$installed"; then
+    differences+=("$path -> $installed")
+  fi
+}
+
+# Captured first, so that a failed listing stops the deploy.
+units="$(as_lontar git -C "$repo" ls-tree --name-only "$sha" ops/systemd/)" ||
+  die "cannot list ops/systemd/ in $sha"
+mapfile -t unit_paths <<<"$units"
+for path in "${unit_paths[@]}"; do
+  [ -z "$path" ] || compare "$path" "$units_dir/${path##*/}" cat
+done
+compare ops/Caddyfile "$caddyfile" sed "s/LONTAR_DOMAIN/$domain/"
+compare ops/lontar-deploy "$installed_script" cat
+
+if [ "${#differences[@]}" -gt 0 ]; then
+  if [ "$rollback" -eq 1 ]; then
+    say "warning: rolling back past root-installed file changes; continuing:"
+  else
+    say "root-installed files differ from this commit; install them by hand (docs/ops/personal-server.md, Deploy), then re-run the deploy job:"
+  fi
+  for difference in "${differences[@]}"; do
+    say "  $difference"
+  done
+  [ "$rollback" -eq 1 ] || exit 1
+fi
+
+# Step 5. A complete kept release goes straight to the swap.
+release="$releases/$sha"
+marker="$release/$marker_name"
+previous="${running:-none}"
+if [ ! -e "$marker" ]; then
+  # Never delete the code the service is running from.
+  [ "$sha" != "$running" ] ||
+    die "the running release has no completion marker; add it by hand (cutover) rather than rebuilding under the service"
+  # What is left of a failed deploy is rebuilt from scratch.
+  as_lontar rm -rf -- "$release"
+  # pipefail: an archive that fails after writing a whole tar must stop the build.
+  # pnpm runs in the release directory (corepack reads the cwd), under umask 022.
+  # A marker tracked by the commit is never extracted: it would pass an unbuilt
+  # release for a finished one.
+  # The inner shell expands its own arguments, so the single quotes are meant.
+  # shellcheck disable=SC2016
+  as_lontar bash -c '
+    set -euo pipefail
+    umask 022
+    mkdir -- "$1"
+    cd -- "$1"
+    git -C "$2" archive --format=tar "$3" | tar -x --exclude="$4"
+    pnpm install --frozen-lockfile
+    pnpm build
+  ' _ "$release" "$repo" "$sha" "$marker_name" ||
+    die "building $sha failed; nothing was swapped"
+
+  # Step 6. The env file holds secrets and bash quotes a bad line in its errors,
+  # so nothing printed while loading it may reach the log. Load it once under
+  # set -e first: without that, bash carries on past a bad line.
+  # shellcheck disable=SC2016
+  as_lontar bash -c 'set -e; . "$1"' _ "$env_file" >/dev/null 2>&1 ||
+    die "$env_file does not load in bash (missing, unreadable by lontar, or badly quoted); nothing was swapped"
+  # The new release's own migrator: ops/lontar-cli runs the old one.
+  # shellcheck disable=SC2016
+  as_lontar bash -c 'set -a; . "$1" >/dev/null 2>&1; set +a; exec node "$2/dist/cli/main.js" migrate' _ "$env_file" "$release" ||
+    die "migrating with $sha failed; nothing was swapped"
+  as_lontar touch -- "$marker"
+fi
+
+# Step 7. Touched on going live, so retention counts a rollback target as recent.
+as_lontar touch -- "$release"
+# Renaming a new link over the old one is atomic; `ln -sfn` onto $link would
+# leave a moment with no /srv/lontar.
+ln -sfnT "$release" "$link.new"
+mv -T "$link.new" "$link"
+# No automatic rollback (spec §4.6): migrations are forward-only.
+systemctl restart lontar ||
+  die "restarting lontar failed; $link already points at $release, replacing $previous"
+
+# Step 8. Up to 15 tries, 2 s apart. While the service starts, curl exits 7 and
+# reports 000, so its status is not the verdict. The status code is the last line
+# of the response; the body is everything before it.
+code=""
+body=""
+for attempt in {1..15}; do
+  response="$(curl -sS --max-time 2 -w '\n%{http_code}' http://127.0.0.1:8787/healthz)" || true
+  code="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  [ "$code" != 200 ] || break
+  [ "$attempt" -eq 15 ] || sleep 2
+done
+printf '%s\n' "$body"
+[ "$code" = 200 ] ||
+  die "/healthz did not answer 200 (last: $code); $link already points at $release, replacing $previous"
+
+# Step 9. Keep this release and the two complete ones that went live last (step 7
+# touches each one). Every other directory named by a sha goes, as lontar.
+listing="$(find "$releases" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
+  -regex '.*/[0-9a-f]{40}' ! -name "$sha" -printf '%T@ %f\n' | sort -rn)" ||
+  die "$sha is live (replaced $previous), but listing old releases under $releases failed; nothing was pruned"
+mapfile -t others <<<"$listing"
+kept=0
+for entry in "${others[@]}"; do
+  name="${entry#* }"
+  [ -n "$name" ] || continue
+  if [ "$kept" -lt 2 ] && [ -e "$releases/$name/$marker_name" ]; then
+    kept=$((kept + 1))
+  else
+    # The new release is already healthy: a leftover is not a failed deploy.
+    as_lontar rm -rf -- "$releases/$name" || say "warning: could not delete $releases/$name"
+  fi
+done
+echo "deployed $sha (replaced $previous)"

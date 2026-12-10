@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# lontar SessionStart hook: inject the session's current facts from the lontar
+# server (spec §4).
+#
+# FAIL OPEN. Timeouts, network errors, 5xx, a tool error, a missing URL or
+# credentials file, and missing jq or curl all exit 0 emitting nothing. The
+# hook runs on every session start in every directory; a memory system that
+# occasionally forgets is an annoyance, one that blocks unrelated work gets
+# uninstalled. ONE failure is made visible: a 401 means the token is wrong or
+# revoked, which would otherwise empty every session silently until someone
+# noticed, so it becomes a systemMessage the user sees.
+#
+# Debug by hand:
+#   printf '{"source":"startup","cwd":"%s"}' "$PWD" | hooks/session-recall
+set -uo pipefail
+
+# Read the payload before any check: a hook that exits with it unread leaves
+# whoever is writing it with a broken pipe.
+payload=""
+if [ ! -t 0 ]; then
+  payload="$(cat 2>/dev/null || true)"
+fi
+
+command -v jq >/dev/null 2>&1 || exit 0
+command -v curl >/dev/null 2>&1 || exit 0
+
+# `startup|clear` only. `compact` fires mid-session, where a wall of facts is
+# interruption rather than context, and `resume` already carries its history.
+# hooks.json's matcher says the same thing; this is the defense that survives a
+# matcher edit.
+source_ev="$(printf '%s' "$payload" | jq -r '.source // "startup"' 2>/dev/null || printf 'startup')"
+case "$source_ev" in
+  startup | clear) ;;
+  *) exit 0 ;;
+esac
+
+# The payload's cwd is authoritative, never $PWD: hooks are not guaranteed to be
+# spawned in the session's directory, and a wrong directory names the wrong
+# space and injects the wrong memory -- indistinguishable, from here, from an
+# empty one.
+cwd="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)"
+[ -d "$cwd" ] || exit 0
+
+[ -n "${LONTAR_URL:-}" ] || exit 0
+credentials="${LONTAR_CREDENTIALS:-${HOME:-}/.config/lontar/credentials}"
+[ -r "$credentials" ] || exit 0
+token="$(head -n 1 "$credentials" | tr -d '[:space:]')"
+[[ "$token" =~ ^lontar_pat_[A-Za-z0-9_-]+$ ]] || exit 0
+
+# Name the project the facts are read for: the render's first line says to use
+# only that project's facts (project-tagged recall spec §4.2), and the name sent
+# in the request's _meta also tells the server which subject to show in full
+# (memory-organization spec §4.3). From a linked worktree or a subdirectory, the
+# common git directory is <main checkout>/.git, so its parent names the main
+# checkout. A submodule's or a bare repository's common directory is not named
+# .git, and its parent names nothing useful. git older than 2.31 has no
+# --path-format: it echoes the unknown option as its own output line and exits
+# 0, and any answer that is not one absolute path is rejected. All of these take
+# the checkout's top level instead. Outside a repository, or with no git on
+# PATH, that call fails too and the name is the cwd's own. Parameter expansion
+# rather than basename/dirname, which may not be on PATH either. Computed before
+# the request, but the header line is still added only after the empty check, so
+# an empty space still injects nothing.
+project=""
+common="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+case "$common" in
+  *$'\n'*) common="" ;;
+  /*) ;;
+  *) common="" ;;
+esac
+if [ "${common##*/}" = ".git" ]; then
+  common="${common%/.git}"
+  project="${common##*/}"
+else
+  top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  project="${top##*/}"
+fi
+if [ -z "$project" ]; then
+  dir="${cwd%/}"
+  project="${dir##*/}"
+fi
+# The name lands in the model's context: a directory name must not add lines
+# or break out of the backticks around it.
+project="${project//[[:cntrl:]]/}"
+project="${project//\`/}"
+
+request="$(jq -cn --arg project "$project" '{jsonrpc: "2.0", id: 1, method: "tools/call",
+  params: {name: "recall_facts", arguments: {},
+    _meta: ({"lontar/sessionStart": true}
+      + (if $project == "" then {} else {"lontar/project": $project} end))}}')"
+
+# The token reaches curl through a file descriptor, never argv, where any
+# process on the machine could read it. The server answers 406 unless Accept
+# names BOTH types, even though its reply is plain JSON.
+response="$(curl -sS --connect-timeout 2 --max-time "${LONTAR_RECALL_TIMEOUT:-4}" \
+  -X POST "${LONTAR_URL%/}/mcp" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H "Lontar-Workspace: $cwd" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+  --data-binary "$request" \
+  -w '\n%{http_code}' 2>/dev/null)" || exit 0
+
+status="${response##*$'\n'}"
+body="${response%$'\n'*}"
+
+if [ "$status" = "401" ]; then
+  jq -cn '{systemMessage: "lontar token rejected: this session started without memory. Check ~/.config/lontar/credentials."}'
+  exit 0
+fi
+[ "$status" = "200" ] || exit 0
+
+# A tool error -- a refused workspace header, a database fault -- is silent
+# too: the session simply starts without memory, as it would offline.
+facts="$(printf '%s' "$body" | jq -r 'if .result.isError then empty else (.result.content[0].text // empty) end' 2>/dev/null || true)"
+
+# The steady state for an empty space costs no context.
+[ -n "$facts" ] || exit 0
+
+if [ -n "$project" ]; then
+  facts="This session's project is \`$project\`."$'\n'"$facts"
+fi
+
+# Claude Code consumes the NESTED hookSpecificOutput.additionalContext shape. A
+# top-level {"additionalContext": ...} is the Copilot/SDK form: valid JSON, exit
+# 0, and NOTHING injected -- which this hook's own silence makes invisible.
+printf '%s' "$facts" | jq -Rs \
+  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: .}}'
+exit 0

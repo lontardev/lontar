@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# headersHelper for the lontar MCP server: prints the Authorization header as
+# JSON, read from a mode-0600 file (spec §4). A file rather than a LONTAR_TOKEN
+# variable, because every process the user starts inherits the environment,
+# Claude's own Bash tool included.
+#
+# FAILS LOUDLY, unlike the SessionStart hook: Claude Code reports a failed
+# headersHelper as a failed MCP server, which is the right place for the user
+# to learn that the token is missing.
+set -euo pipefail
+
+credentials="${LONTAR_CREDENTIALS:-${HOME:-}/.config/lontar/credentials}"
+if [ ! -r "$credentials" ]; then
+  printf 'lontar: no readable credentials file at %s\n' "$credentials" >&2
+  exit 1
+fi
+
+token="$(head -n 1 "$credentials" | tr -d '[:space:]')"
+if [[ ! "$token" =~ ^lontar_pat_[A-Za-z0-9_-]+$ ]]; then
+  printf 'lontar: %s does not hold a lontar_pat_ token\n' "$credentials" >&2
+  exit 1
+fi
+
+# printf is a shell builtin, so the token never appears in a process's argv.
+# The pattern above already limits it to characters JSON needs no escaping for.
+printf '{"Authorization":"Bearer %s"}\n' "$token"

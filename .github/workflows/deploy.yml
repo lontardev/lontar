@@ -1,0 +1,60 @@
+name: deploy
+
+# Pushing a deploy-YYYYMMDD-N tag deploys the commit it names, and nothing else
+# does (docs/superpowers/specs/2026-12-02-lontar-tag-deploy-design.md).
+on:
+  push:
+    tags: ["deploy-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Only deploy-* tags may read this environment's key (its deployment rule).
+    environment: production
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag and its commit
+        id: tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^deploy-[0-9]{8}-[1-9][0-9]*$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not deploy-YYYYMMDD-N"
+            exit 1
+          fi
+          sha="$(git rev-parse "$GITHUB_REF^{commit}")"
+          if ! git rev-list --first-parent origin/main | grep -xF "$sha" >/dev/null; then
+            echo "::error::$sha is not on main's first-parent line; only commits main itself held deploy"
+            exit 1
+          fi
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+
+      # Plain OpenSSH: no third-party action ever receives the key. The droplet
+      # runs a forced command and checks the sha against main again itself.
+      - name: Deploy over SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" >"$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >"$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=4 \
+            deploy@me.lontar.dev "$SHA"

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# The lontar operator CLI against this server's database. Tokens are managed
+# only here, never over HTTP (spec §2).
+#
+#   sudo -u lontar /srv/lontar/ops/lontar-cli token list
+#
+# Run `token create` in YOUR OWN terminal and redirect it, never through an AI
+# agent's shell: the token prints to stdout, and whatever an agent's command
+# prints lands in a model conversation.
+set -euo pipefail
+
+set -a
+# shellcheck source=/dev/null
+. /etc/lontar/env
+set +a
+
+exec node /srv/lontar/dist/cli/main.js "$@"

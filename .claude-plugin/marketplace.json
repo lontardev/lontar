@@ -1,0 +1,13 @@
+{
+  "name": "lontar",
+  "description": "The lontar memory plugin, installed straight from a clone of its own repository.",
+  "owner": { "name": "lontar" },
+  "plugins": [
+    {
+      "name": "lontar",
+      "source": ".",
+      "description": "Personal memory substrate: facts and notes in Postgres, injected at session start.",
+      "category": "productivity"
+    }
+  ]
+}

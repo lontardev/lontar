@@ -1,0 +1,13 @@
+{
+  "name": "lontar",
+  "description": "Personal memory substrate. Bi-temporal facts and episodic notes in Postgres, injected into every session by a SessionStart hook and captured back by the remember skill.",
+  "keywords": ["memory", "mcp", "postgres", "bi-temporal"],
+  "mcpServers": {
+    "lontar": {
+      "type": "http",
+      "url": "${LONTAR_URL}/mcp",
+      "headers": { "Lontar-Workspace": "${PWD}" },
+      "headersHelper": "${CLAUDE_PLUGIN_ROOT}/hooks/auth-header"
+    }
+  }
+}

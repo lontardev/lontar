@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Nightly encrypted backup of the lontar database to Cloudflare R2 (spec §5).
+#
+# Run by lontar-backup.service as the `lontar` user. Each step must succeed
+# before the next runs, and the success stamp /healthz reads is written LAST:
+# a stamp that advanced on a failed night would hide exactly the failure the
+# health check exists to report.
+#
+# The dump goes to a file, never streamed, and is read back in full before it
+# is encrypted or uploaded: the bucket lock keeps every upload for 30 days, so
+# a truncated dump uploaded under a good-looking name could not be deleted.
+# pg_dump's exit status is the first gate. The read-back is the second, and it
+# must read the data: `pg_restore --list` reads only the table of contents and
+# passes a dump cut short mid-data (measured 2026-10-15).
+#
+# Only the age RECIPIENT (a public key) lives on this machine. The identity
+# that decrypts stays offline with the author, so the server can write backups
+# it cannot read.
+set -euo pipefail
+
+: "${LONTAR_DATABASE_URL:?LONTAR_DATABASE_URL is not set}"
+: "${LONTAR_BACKUP_RECIPIENT:?LONTAR_BACKUP_RECIPIENT is not set}"
+: "${LONTAR_BACKUP_REMOTE:?LONTAR_BACKUP_REMOTE is not set}"
+# Required, not defaulted: the reader's own default lives in src/config/env.ts,
+# and a guard here keeps the two halves from silently pointing at
+# different files — a missing variable fails the run before any dump exists.
+: "${LONTAR_BACKUP_STAMP_PATH:?LONTAR_BACKUP_STAMP_PATH is not set}"
+stamp="${LONTAR_BACKUP_STAMP_PATH}"
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+
+# Time as well as date: the bucket lock refuses to overwrite an object, so a
+# second run on the same UTC day must not reuse the first run's name.
+name="$(date -u +%Y-%m-%dT%H%M%SZ).dump.age"
+
+pg_dump --format=custom --file="$work/lontar.dump" --dbname="$LONTAR_DATABASE_URL"
+pg_restore --file=/dev/null "$work/lontar.dump"
+age --recipient "$LONTAR_BACKUP_RECIPIENT" --output "$work/lontar.dump.age" "$work/lontar.dump"
+# The remote is defined only by the RCLONE_CONFIG_R2_* variables, so rclone needs
+# no config file. Without --config /dev/null it searches the home directory for
+# one, and under the unit's ProtectHome=yes that search ends in EACCES, which
+# rclone treats as fatal (finding F4).
+rclone --config /dev/null copyto "$work/lontar.dump.age" "$LONTAR_BACKUP_REMOTE/lontar/$name"
+
+date -u +%Y-%m-%dT%H:%M:%SZ >"$stamp.tmp"
+mv -- "$stamp.tmp" "$stamp"

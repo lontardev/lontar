@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.env
+# Private, kept in rymanalu/lontar-docs and the dotfiles repository, linked in.
+# No trailing slash: in a checkout these are symlinks, which `docs/` would not match.
+/docs
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude
+/.superpowers
