@@ -31,7 +31,7 @@
     "@effect/sql": "0.52.1",
     "@effect/sql-pg": "0.53.1",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "effect": "3.22.5",
+    "effect": "3.22.6",
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
