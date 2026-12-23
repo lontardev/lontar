@@ -96,6 +96,8 @@ describe("the CLI entry point", () => {
       ],
       { encoding: "utf8", env: { ...process.env, LONTAR_DATABASE_URL: url.href }, timeout: 30_000 },
     );
+    // A child killed at the timeout passes every check below.
+    expect(result.error).toBeUndefined();
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("Postgres error: SQLSTATE 3D000\n");
