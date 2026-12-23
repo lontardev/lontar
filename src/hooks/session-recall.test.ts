@@ -254,6 +254,27 @@ describe("session-recall hook", () => {
     expect(systemMessage(result.stdout)).toContain("LONTAR_URL is https://evil.example/[2J, but");
   });
 
+  it("CONTRACT: never sends the token to an address holding a user name and password, nor shows it", async () => {
+    const withUser = url.replace("http://", "http://someone:hunter2@");
+    writeFileSync(serverFile, `${withUser}\n`);
+    const result = await run(undefined, { LONTAR_URL: withUser });
+    writeFileSync(serverFile, `${url}\n`);
+    expect(seen).toHaveLength(0);
+    expect(result.status).toBe(0);
+    expect(systemMessage(result.stdout)).toBe(
+      "lontar token not sent: LONTAR_URL holds a user name or password, which the plugin does not accept. This session started without memory.",
+    );
+    expect(result.stdout).not.toContain("hunter2");
+  });
+
+  it('does not read an "@" in the path as a user name', async () => {
+    const withAt = `${url}/team@home`;
+    writeFileSync(serverFile, `${withAt}\n`);
+    await run(undefined, { LONTAR_URL: withAt });
+    writeFileSync(serverFile, `${url}\n`);
+    expect(seen.map((request) => request.url)).toEqual(["/team@home/mcp"]);
+  });
+
   it("is silent on a 5xx", async () => {
     reply = { status: 503, body: "" };
     expect(await run()).toEqual(silent);

@@ -61,6 +61,18 @@ if [ -r "$server_file" ]; then
 fi
 server="${server%/}"
 url="${LONTAR_URL%/}"
+
+# A user name or password in the address (an "@" before the path) is refused
+# before the comparison, so that no message shows it or suggests saving it.
+# Claude Code gives a hook the real address, password included; the MCP helper
+# gets REDACTED instead, which never matches.
+authority="${url#*://}"
+authority="${authority%%[/?#]*}"
+if [[ "$authority" == *@* ]]; then
+  jq -cn '{systemMessage: "lontar token not sent: LONTAR_URL holds a user name or password, which the plugin does not accept. This session started without memory."}'
+  exit 0
+fi
+
 if [ -z "$server" ] || [ "$url" != "$server" ]; then
   # Shown in the terminal, and possibly set by a repository.
   shown="${url//[[:cntrl:]]/}"
