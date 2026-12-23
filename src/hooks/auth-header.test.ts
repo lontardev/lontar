@@ -68,6 +68,24 @@ describe("auth-header", () => {
     expect(result.stderr).not.toContain(TOKEN);
   });
 
+  const WITH_PASSWORD = "https://someone:hunter2@memory.example";
+  it.each([
+    ["the same address in LONTAR_URL", `${WITH_PASSWORD}/mcp`],
+    ["a clean LONTAR_URL", `${SERVER}/mcp`],
+  ])(
+    "CONTRACT: refuses, and shows no password, when the saved address holds one, with %s",
+    (_label, target) => {
+      writeFileSync(serverFile, `${WITH_PASSWORD}\n`);
+      const result = run(credentialsWith("ok", `${TOKEN}\n`), undefined, target);
+      writeFileSync(serverFile, `${SERVER}\n`);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("lontar: token not sent");
+      expect(result.stderr).not.toContain("hunter2");
+      expect(result.stderr).not.toContain(TOKEN);
+    },
+  );
+
   it.each([
     ["a trailing slash in LONTAR_URL", `${SERVER}\n`, `${SERVER}//mcp`],
     ["a trailing slash in the saved address", `${SERVER}/\n`, `${SERVER}/mcp`],

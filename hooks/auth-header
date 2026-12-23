@@ -32,13 +32,18 @@ if [ -r "$server_file" ]; then
   server="$(head -n 1 "$server_file" | tr -d '[:space:]')"
 fi
 server="${server%/}"
+target="${CLAUDE_CODE_MCP_SERVER_URL:-}"
+target="${target%/mcp}"
+target="${target%/}"
+# Any "@" is refused and neither address shown (hooks/session-recall says why).
+if [[ "$target$server" == *@* ]]; then
+  printf 'lontar: token not sent: LONTAR_URL or the server saved in %s holds a user name or password\n' "$server_file" >&2
+  exit 1
+fi
 if [ -z "$server" ]; then
   printf 'lontar: no server address is saved in %s; token not sent\n' "$server_file" >&2
   exit 1
 fi
-target="${CLAUDE_CODE_MCP_SERVER_URL:-}"
-target="${target%/mcp}"
-target="${target%/}"
 if [ "$target" != "$server" ]; then
   printf 'lontar: token not sent: the address is %s, but the server saved in %s is %s\n' \
     "$target" "$server_file" "$server" >&2
