@@ -12,6 +12,7 @@ import { StderrLogger } from "../utils/stderr-logger.js";
 import { exportSpace } from "./export.js";
 import { runProductionMigrations } from "./migrate.js";
 import { recallRendered } from "./recall.js";
+import { renderFailure } from "./render-failure.js";
 import { createSpace, forgetSpace } from "./spaces.js";
 import { createTokenAndPrint, renderRevoke, renderTokenList } from "./token.js";
 
@@ -169,7 +170,7 @@ NodeRuntime.runMain(
       Cause.isInterruptedOnly(cause)
         ? Effect.void
         : Effect.sync(() => {
-            process.stderr.write(`${Cause.pretty(cause)}\n`);
+            process.stderr.write(`${renderFailure(cause)}\n`);
           }),
     ),
   ),
