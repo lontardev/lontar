@@ -6,9 +6,10 @@
 # credentials file, and missing jq or curl all exit 0 emitting nothing. The
 # hook runs on every session start in every directory; a memory system that
 # occasionally forgets is an annoyance, one that blocks unrelated work gets
-# uninstalled. ONE failure is made visible: a 401 means the token is wrong or
-# revoked, which would otherwise empty every session silently until someone
-# noticed, so it becomes a systemMessage the user sees.
+# uninstalled. TWO failures are made visible, because each would otherwise empty
+# every session silently until someone noticed: a 401 (the token is wrong or
+# revoked) and a server address the token is not sent to. Both become a
+# systemMessage the user sees.
 #
 # Debug by hand:
 #   printf '{"source":"startup","cwd":"%s"}' "$PWD" | hooks/session-recall
@@ -23,6 +24,9 @@ fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 command -v curl >/dev/null 2>&1 || exit 0
+
+# Show the user one line, and end the hook there.
+tell() { jq -cn --arg message "$1" '{systemMessage: $message}'; exit 0; }
 
 # `startup|clear` only. `compact` fires mid-session, where a wall of facts is
 # interruption rather than context, and `resume` already carries its history.
@@ -46,6 +50,44 @@ credentials="${LONTAR_CREDENTIALS:-${HOME:-}/.config/lontar/credentials}"
 [ -r "$credentials" ] || exit 0
 token="$(head -n 1 "$credentials" | tr -d '[:space:]')"
 [[ "$token" =~ ^lontar_pat_[A-Za-z0-9_-]+$ ]] || exit 0
+
+# The token goes only to the server saved beside it. LONTAR_URL alone does not
+# decide: it can hold a typo or an http:// address, and a repository's
+# .claude/settings.json can replace it. This does not stop a hostile repository
+# the user trusts, whose own hooks can read the credentials file. The file is
+# separate from the credentials because creating a new token replaces those.
+# hooks/auth-header makes the same check for the MCP connection.
+server_file="${credentials%/*}/server"
+server=""
+if [ -r "$server_file" ]; then
+  server="$(head -n 1 "$server_file" | tr -d '[:space:]')"
+fi
+server="${server%/}"
+url="${LONTAR_URL%/}"
+
+# Any "@" is refused, in LONTAR_URL or in the saved address: it is how a user
+# name and password are written, and a lontar server address has no other use
+# for it. Nothing is parsed, because curl takes one to three slashes after the
+# scheme and a password can hold "/", "?" or "#". Neither address is shown, so no
+# message prints a password or suggests saving one. Claude Code gives a hook the
+# real address, password included (the MCP helper gets REDACTED).
+if [[ "$url" == *@* ]]; then
+  tell "lontar token not sent: LONTAR_URL holds an \"@\", as a user name or password does, which the plugin does not accept. This session started without memory."
+fi
+if [[ "$server" == *@* ]]; then
+  tell "lontar token not sent: the server saved in $server_file holds an \"@\", as a user name or password does, which the plugin does not accept. This session started without memory."
+fi
+
+# Shown in the terminal, and possibly set by a repository.
+shown="${url//[[:cntrl:]]/}"
+if [ -z "$server" ]; then
+  # The command names the variable, never its value: the value could carry
+  # shell syntax into a line the user is told to run.
+  tell "lontar token not sent: no server address is saved in $server_file. This session started without memory. If $shown is your server, save it by running: printf '%s\\n' \"\$LONTAR_URL\" > \"$server_file\""
+fi
+if [ "$url" != "$server" ]; then
+  tell "lontar token not sent: LONTAR_URL is $shown, but the server saved in $server_file is $server. This session started without memory."
+fi
 
 # Name the project the facts are read for: the render's first line says to use
 # only that project's facts (project-tagged recall spec §4.2), and the name sent
@@ -93,7 +135,7 @@ request="$(jq -cn --arg project "$project" '{jsonrpc: "2.0", id: 1, method: "too
 # process on the machine could read it. The server answers 406 unless Accept
 # names BOTH types, even though its reply is plain JSON.
 response="$(curl -sS --connect-timeout 2 --max-time "${LONTAR_RECALL_TIMEOUT:-4}" \
-  -X POST "${LONTAR_URL%/}/mcp" \
+  -X POST "$url/mcp" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -H "Lontar-Workspace: $cwd" \
@@ -105,8 +147,7 @@ status="${response##*$'\n'}"
 body="${response%$'\n'*}"
 
 if [ "$status" = "401" ]; then
-  jq -cn '{systemMessage: "lontar token rejected: this session started without memory. Check ~/.config/lontar/credentials."}'
-  exit 0
+  tell "lontar token rejected: this session started without memory. Check ~/.config/lontar/credentials."
 fi
 [ "$status" = "200" ] || exit 0
 

@@ -105,6 +105,8 @@ repository, which is what per-repository space routing requires. It runs no
 Node: the hook and the header helper are bash, `jq` and `curl`.
 
     export LONTAR_URL=https://your-server.example    # in ~/.zshenv or your shell's equivalent
+    mkdir -p ~/.config/lontar
+    echo https://your-server.example > ~/.config/lontar/server    # the one server your token may go to
     claude plugin marketplace add ./                  # this repo declares itself a marketplace
     # or, instead of the line above, add it from git:
     # claude plugin marketplace add https://github.com/lontardev/lontar.git
@@ -116,8 +118,19 @@ shell's. The token lives in `~/.config/lontar/credentials` (mode 0600), read by
 `hooks/auth-header` for the MCP connection and by `hooks/session-recall` at
 session start; it is never placed in an environment variable, which every
 process you start would inherit. A rejected token shows as a "lontar token
-rejected" message at session start; every other failure there — server down, a
+rejected" message at session start, and a server the plugin does not know as a
+"lontar token not sent" message; every other failure there — server down, a
 timeout — starts the session without memory, silently.
+
+The plugin sends the token only when `LONTAR_URL` equals the address in
+`~/.config/lontar/server` (one line; a trailing slash makes no difference). With
+no such file it sends nothing. Read the address again when you save it, because
+the plugin trusts what the file says. Creating a new token leaves the file
+alone. An address with an `@` in it, as a user name or password has, never
+matches. The check catches a mistyped address, an `http://` one, and a
+`LONTAR_URL` replaced by a repository's settings. It does not protect the token
+from a hostile repository you trust: that repository's own hooks can read the
+credentials file.
 
 The server is registered in `.claude-plugin/plugin.json` (`mcpServers`), not in
 a repo-root `.mcp.json`. Claude Code also reads a root `.mcp.json` as a project
