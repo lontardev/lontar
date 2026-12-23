@@ -94,7 +94,7 @@ describe("the CLI entry point", () => {
         fileURLToPath(new URL("./main.ts", import.meta.url)),
         "migrate",
       ],
-      { encoding: "utf8", env: { ...process.env, LONTAR_DATABASE_URL: url.href } },
+      { encoding: "utf8", env: { ...process.env, LONTAR_DATABASE_URL: url.href }, timeout: 30_000 },
     );
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe("");
