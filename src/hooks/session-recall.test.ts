@@ -254,25 +254,48 @@ describe("session-recall hook", () => {
     expect(systemMessage(result.stdout)).toContain("LONTAR_URL is https://evil.example/[2J, but");
   });
 
-  it("CONTRACT: never sends the token to an address holding a user name and password, nor shows it", async () => {
-    const withUser = url.replace("http://", "http://someone:hunter2@");
-    writeFileSync(serverFile, `${withUser}\n`);
-    const result = await run(undefined, { LONTAR_URL: withUser });
+  // curl takes one to three slashes after the scheme, and a password can hold a
+  // slash, so the forms differ in where a parser would look for the "@".
+  describe.each([
+    ["two slashes", "http://someone:hunter2@"],
+    ["one slash", "http:/someone:hunter2@"],
+    ["three slashes", "http:///someone:hunter2@"],
+    ["a slash in the password", "http://someone:hun/ter2@"],
+  ])("a LONTAR_URL with a password, %s", (_form, prefix) => {
+    it.each([
+      ["the same address saved", true],
+      ["no server saved", false],
+    ])("CONTRACT: gets no token and is not shown, with %s", async (_label, save) => {
+      const address = url.replace("http://", prefix);
+      const dir = mkdtempSync(join(tmpdir(), "lontar-hook-at-"));
+      writeFileSync(join(dir, "credentials"), `${TOKEN}\n`);
+      if (save) {
+        writeFileSync(join(dir, "server"), `${address}\n`);
+      }
+      const result = await run(undefined, {
+        LONTAR_URL: address,
+        LONTAR_CREDENTIALS: join(dir, "credentials"),
+      });
+      expect(seen).toHaveLength(0);
+      expect(result.status).toBe(0);
+      expect(systemMessage(result.stdout)).toBe(
+        "lontar token not sent: LONTAR_URL holds a user name or password, which the plugin does not accept. This session started without memory.",
+      );
+      expect(result.stdout).not.toContain("hunter2");
+      expect(result.stdout).not.toContain("ter2");
+    });
+  });
+
+  it("CONTRACT: does not show a password held in the saved address", async () => {
+    writeFileSync(serverFile, `${url.replace("http://", "http://someone:hunter2@")}\n`);
+    const result = await run();
     writeFileSync(serverFile, `${url}\n`);
     expect(seen).toHaveLength(0);
     expect(result.status).toBe(0);
     expect(systemMessage(result.stdout)).toBe(
-      "lontar token not sent: LONTAR_URL holds a user name or password, which the plugin does not accept. This session started without memory.",
+      `lontar token not sent: the server saved in ${serverFile} holds a user name or password, which the plugin does not accept. This session started without memory.`,
     );
     expect(result.stdout).not.toContain("hunter2");
-  });
-
-  it('does not read an "@" in the path as a user name', async () => {
-    const withAt = `${url}/team@home`;
-    writeFileSync(serverFile, `${withAt}\n`);
-    await run(undefined, { LONTAR_URL: withAt });
-    writeFileSync(serverFile, `${url}\n`);
-    expect(seen.map((request) => request.url)).toEqual(["/team@home/mcp"]);
   });
 
   it("is silent on a 5xx", async () => {

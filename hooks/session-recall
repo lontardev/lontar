@@ -62,14 +62,20 @@ fi
 server="${server%/}"
 url="${LONTAR_URL%/}"
 
-# A user name or password in the address (an "@" before the path) is refused
-# before the comparison, so that no message shows it or suggests saving it.
-# Claude Code gives a hook the real address, password included; the MCP helper
-# gets REDACTED instead, which never matches.
-authority="${url#*://}"
-authority="${authority%%[/?#]*}"
-if [[ "$authority" == *@* ]]; then
-  jq -cn '{systemMessage: "lontar token not sent: LONTAR_URL holds a user name or password, which the plugin does not accept. This session started without memory."}'
+# Any "@" is refused, in LONTAR_URL or in the saved address: it is how a user
+# name and password are written, and a lontar server address has no other use
+# for it. Nothing is parsed, because curl takes one to three slashes after the
+# scheme and a password can hold "/", "?" or "#". Neither address is shown, so no
+# message prints a password or suggests saving one. Claude Code gives a hook the
+# real address, password included (the MCP helper gets REDACTED).
+holder=""
+if [[ "$url" == *@* ]]; then
+  holder="LONTAR_URL"
+elif [[ "$server" == *@* ]]; then
+  holder="the server saved in $server_file"
+fi
+if [ -n "$holder" ]; then
+  jq -cn --arg message "lontar token not sent: $holder holds a user name or password, which the plugin does not accept. This session started without memory." '{systemMessage: $message}'
   exit 0
 fi
 
