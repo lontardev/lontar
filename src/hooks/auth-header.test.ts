@@ -16,10 +16,16 @@ const credentialsWith = (name: string, content: string): string => {
   return path;
 };
 
-const run = (credentials: string, path = process.env["PATH"]) =>
+const SERVER = "https://memory.example";
+/** Beside every credentials file above: the helper looks in the same directory. */
+const serverFile = join(root, "server");
+writeFileSync(serverFile, `${SERVER}\n`);
+
+/** `target` is the address Claude Code says it will send the header to. */
+const run = (credentials: string, path = process.env["PATH"], target = `${SERVER}/mcp`) =>
   spawnSync("bash", [helper], {
     encoding: "utf8",
-    env: { PATH: path, LONTAR_CREDENTIALS: credentials },
+    env: { PATH: path, LONTAR_CREDENTIALS: credentials, CLAUDE_CODE_MCP_SERVER_URL: target },
   });
 
 const Headers = Schema.Struct({ Authorization: Schema.String });
@@ -43,6 +49,54 @@ describe("auth-header", () => {
       expect(result.status).not.toBe(0);
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain("lontar:");
+    }
+  });
+
+  it.each([
+    ["another host", "https://memory.example.evil/mcp"],
+    ["the same host over http", "http://memory.example/mcp"],
+    ["another port", "https://memory.example:8443/mcp"],
+    ["the saved address as a user name", "https://memory.example@evil.example/mcp"],
+    ["another path", "https://memory.example/other/mcp"],
+    ["an address Claude Code redacted", "REDACTED/mcp"],
+    ["no address at all", ""],
+  ])("CONTRACT: refuses to print the token for %s", (_label, target) => {
+    const result = run(credentialsWith("ok", `${TOKEN}\n`), undefined, target);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("lontar: token not sent");
+    expect(result.stderr).not.toContain(TOKEN);
+  });
+
+  it.each([
+    ["a trailing slash in LONTAR_URL", `${SERVER}\n`, `${SERVER}//mcp`],
+    ["a trailing slash in the saved address", `${SERVER}/\n`, `${SERVER}/mcp`],
+    ["spaces around the saved address", `  ${SERVER}  \r\n\n`, `${SERVER}/mcp`],
+  ])("accepts the saved server with %s", (_label, saved, target) => {
+    writeFileSync(serverFile, saved);
+    const result = run(credentialsWith("ok", `${TOKEN}\n`), undefined, target);
+    writeFileSync(serverFile, `${SERVER}\n`);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`Bearer ${TOKEN}`);
+  });
+
+  it.each([
+    ["is missing", undefined],
+    ["is empty", "\n"],
+  ])("CONTRACT: refuses to print the token when the server file %s", (_label, saved) => {
+    const dir = mkdtempSync(join(tmpdir(), "lontar-auth-header-server-"));
+    writeFileSync(join(dir, "credentials"), `${TOKEN}\n`);
+    if (saved !== undefined) {
+      writeFileSync(join(dir, "server"), saved);
+    }
+    // An empty target too: two empty addresses must not count as a match.
+    for (const target of [`${SERVER}/mcp`, "/mcp", ""]) {
+      const result = run(join(dir, "credentials"), undefined, target);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain(
+        `lontar: no server address is saved in ${join(dir, "server")}`,
+      );
     }
   });
 

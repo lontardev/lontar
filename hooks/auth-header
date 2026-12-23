@@ -21,6 +21,30 @@ if [[ ! "$token" =~ ^lontar_pat_[A-Za-z0-9_-]+$ ]]; then
   exit 1
 fi
 
+# The token goes only to the server saved beside it (hooks/session-recall makes
+# the same check and explains it). CLAUDE_CODE_MCP_SERVER_URL is the address
+# Claude Code will send this header to: plugin.json's url, "${LONTAR_URL}/mcp",
+# expanded. Claude Code reports a refusal only as a failed connection and leaves
+# this script's stderr out of its log; session-recall's message says why.
+server_file="${credentials%/*}/server"
+server=""
+if [ -r "$server_file" ]; then
+  server="$(head -n 1 "$server_file" | tr -d '[:space:]')"
+fi
+server="${server%/}"
+if [ -z "$server" ]; then
+  printf 'lontar: no server address is saved in %s; token not sent\n' "$server_file" >&2
+  exit 1
+fi
+target="${CLAUDE_CODE_MCP_SERVER_URL:-}"
+target="${target%/mcp}"
+target="${target%/}"
+if [ "$target" != "$server" ]; then
+  printf 'lontar: token not sent: the address is %s, but the server saved in %s is %s\n' \
+    "$target" "$server_file" "$server" >&2
+  exit 1
+fi
+
 # printf is a shell builtin, so the token never appears in a process's argv.
 # The pattern above already limits it to characters JSON needs no escaping for.
 printf '{"Authorization":"Bearer %s"}\n' "$token"
