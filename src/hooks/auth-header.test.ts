@@ -25,7 +25,7 @@ beforeEach(() => {
 
 /**
  * `target` is the address Claude Code says it will send the header to.
- * LONTAR_URL always names the saved server, so a helper that fell back to it
+ * LONTAR_URL is always the clean `SERVER`, so a helper that fell back to it
  * would be caught.
  */
 const run = (credentials: string, path = process.env["PATH"], target = `${SERVER}/mcp`) =>
@@ -81,8 +81,8 @@ describe("auth-header", () => {
 
   const WITH_PASSWORD = "https://someone:hunter2@memory.example";
   it.each([
-    ["the same address in LONTAR_URL", `${WITH_PASSWORD}/mcp`],
-    ["a clean LONTAR_URL", `${SERVER}/mcp`],
+    ["the same address to send to", `${WITH_PASSWORD}/mcp`],
+    ["a clean address to send to", `${SERVER}/mcp`],
   ])(
     "CONTRACT: refuses, and shows no password, when the saved address holds one, with %s",
     (_label, target) => {
