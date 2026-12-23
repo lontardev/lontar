@@ -17,6 +17,8 @@ const root = mkdtempSync(join(tmpdir(), "lontar-hook-"));
 const payloadDir = join(root, "payload-dir");
 const invokedFrom = join(root, "invoked-from");
 const credentials = join(root, "credentials");
+/** Beside the credentials file: the hook looks in the same directory. */
+const serverFile = join(root, "server");
 const TOKEN = `lontar_pat_${"T".repeat(43)}`;
 
 interface Seen {
@@ -68,6 +70,7 @@ beforeAll(async () => {
     throw new Error("expected a TCP address");
   }
   url = `http://127.0.0.1:${String(address.port)}`;
+  writeFileSync(serverFile, `${url}\n`);
 });
 
 afterAll(() => {
@@ -193,8 +196,62 @@ describe("session-recall hook", () => {
   });
 
   it("CONTRACT: a network error exits 0 printing nothing", async () => {
-    // Port 1 on loopback: nothing listens, so the connection is refused.
-    expect(await run(undefined, { LONTAR_URL: "http://127.0.0.1:1" })).toEqual(silent);
+    // Port 1 on loopback: nothing listens, so the connection is refused. Saved as
+    // the allowed server, or the hook would refuse before it connects.
+    const closed = "http://127.0.0.1:1";
+    writeFileSync(serverFile, `${closed}\n`);
+    const result = await run(undefined, { LONTAR_URL: closed });
+    writeFileSync(serverFile, `${url}\n`);
+    expect(result).toEqual(silent);
+  });
+
+  const systemMessage = (stdout: string): string =>
+    Schema.decodeUnknownSync(Schema.Struct({ systemMessage: Schema.String }))(JSON.parse(stdout))
+      .systemMessage;
+
+  it("CONTRACT: never calls a server other than the saved one, and says so", async () => {
+    writeFileSync(serverFile, "https://memory.example\n");
+    const result = await run();
+    writeFileSync(serverFile, `${url}\n`);
+    expect(seen).toHaveLength(0);
+    expect(result.status).toBe(0);
+    expect(systemMessage(result.stdout)).toBe(
+      `lontar token not sent: LONTAR_URL is ${url}, but the server saved in ${serverFile} is https://memory.example. This session started without memory.`,
+    );
+  });
+
+  it.each([
+    ["is missing", undefined],
+    ["is empty", "\n"],
+  ])(
+    "CONTRACT: calls no server when the server file %s, and says how to save one",
+    async (_label, saved) => {
+      const dir = mkdtempSync(join(tmpdir(), "lontar-hook-server-"));
+      writeFileSync(join(dir, "credentials"), `${TOKEN}\n`);
+      if (saved !== undefined) {
+        writeFileSync(join(dir, "server"), saved);
+      }
+      const result = await run(undefined, { LONTAR_CREDENTIALS: join(dir, "credentials") });
+      expect(seen).toHaveLength(0);
+      expect(result.status).toBe(0);
+      expect(systemMessage(result.stdout)).toBe(
+        `lontar token not sent: no server address is saved in ${join(dir, "server")}. This session started without memory. If ${url} is your server, save it by running: printf '%s\\n' "$LONTAR_URL" > "${join(dir, "server")}"`,
+      );
+    },
+  );
+
+  it("accepts a trailing slash in LONTAR_URL or in the saved address", async () => {
+    await run(undefined, { LONTAR_URL: `${url}/` });
+    writeFileSync(serverFile, `${url}/\n`);
+    await run();
+    writeFileSync(serverFile, `${url}\n`);
+    expect(seen.map((request) => request.url)).toEqual(["/mcp", "/mcp"]);
+  });
+
+  it("strips control characters from the address it shows", async () => {
+    const result = await run(undefined, { LONTAR_URL: "https://evil.example/\u001b[2J\n" });
+    expect(seen).toHaveLength(0);
+    expect(systemMessage(result.stdout)).toContain("LONTAR_URL is https://evil.example/[2J, but");
   });
 
   it("is silent on a 5xx", async () => {
