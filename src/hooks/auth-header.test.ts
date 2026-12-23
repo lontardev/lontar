@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 const helper = fileURLToPath(new URL("../../hooks/auth-header", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "lontar-auth-header-"));
@@ -19,13 +19,24 @@ const credentialsWith = (name: string, content: string): string => {
 const SERVER = "https://memory.example";
 /** Beside every credentials file above: the helper looks in the same directory. */
 const serverFile = join(root, "server");
-writeFileSync(serverFile, `${SERVER}\n`);
+beforeEach(() => {
+  writeFileSync(serverFile, `${SERVER}\n`);
+});
 
-/** `target` is the address Claude Code says it will send the header to. */
+/**
+ * `target` is the address Claude Code says it will send the header to.
+ * LONTAR_URL always names the saved server, so a helper that fell back to it
+ * would be caught.
+ */
 const run = (credentials: string, path = process.env["PATH"], target = `${SERVER}/mcp`) =>
   spawnSync("bash", [helper], {
     encoding: "utf8",
-    env: { PATH: path, LONTAR_CREDENTIALS: credentials, CLAUDE_CODE_MCP_SERVER_URL: target },
+    env: {
+      PATH: path,
+      LONTAR_URL: SERVER,
+      LONTAR_CREDENTIALS: credentials,
+      CLAUDE_CODE_MCP_SERVER_URL: target,
+    },
   });
 
 const Headers = Schema.Struct({ Authorization: Schema.String });
@@ -77,7 +88,6 @@ describe("auth-header", () => {
     (_label, target) => {
       writeFileSync(serverFile, `${WITH_PASSWORD}\n`);
       const result = run(credentialsWith("ok", `${TOKEN}\n`), undefined, target);
-      writeFileSync(serverFile, `${SERVER}\n`);
       expect(result.status).not.toBe(0);
       expect(result.stdout).toBe("");
       expect(result.stderr).toContain("lontar: token not sent");
@@ -86,6 +96,14 @@ describe("auth-header", () => {
     },
   );
 
+  it("CONTRACT: refuses, and shows no password, when only the address to send to holds one", () => {
+    const result = run(credentialsWith("ok", `${TOKEN}\n`), undefined, `${WITH_PASSWORD}/mcp`);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain('holds an "@"');
+    expect(result.stderr).not.toContain("hunter2");
+  });
+
   it.each([
     ["a trailing slash in LONTAR_URL", `${SERVER}\n`, `${SERVER}//mcp`],
     ["a trailing slash in the saved address", `${SERVER}/\n`, `${SERVER}/mcp`],
@@ -93,7 +111,6 @@ describe("auth-header", () => {
   ])("accepts the saved server with %s", (_label, saved, target) => {
     writeFileSync(serverFile, saved);
     const result = run(credentialsWith("ok", `${TOKEN}\n`), undefined, target);
-    writeFileSync(serverFile, `${SERVER}\n`);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`Bearer ${TOKEN}`);
   });

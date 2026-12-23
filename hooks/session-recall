@@ -8,7 +8,7 @@
 # occasionally forgets is an annoyance, one that blocks unrelated work gets
 # uninstalled. TWO failures are made visible, because each would otherwise empty
 # every session silently until someone noticed: a 401 (the token is wrong or
-# revoked) and a LONTAR_URL that is not the saved server. Both become a
+# revoked) and a server address the token is not sent to. Both become a
 # systemMessage the user sees.
 #
 # Debug by hand:
@@ -24,6 +24,9 @@ fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 command -v curl >/dev/null 2>&1 || exit 0
+
+# Show the user one line, and end the hook there.
+tell() { jq -cn --arg message "$1" '{systemMessage: $message}'; exit 0; }
 
 # `startup|clear` only. `compact` fires mid-session, where a wall of facts is
 # interruption rather than context, and `resume` already carries its history.
@@ -68,29 +71,22 @@ url="${LONTAR_URL%/}"
 # scheme and a password can hold "/", "?" or "#". Neither address is shown, so no
 # message prints a password or suggests saving one. Claude Code gives a hook the
 # real address, password included (the MCP helper gets REDACTED).
-holder=""
 if [[ "$url" == *@* ]]; then
-  holder="LONTAR_URL"
-elif [[ "$server" == *@* ]]; then
-  holder="the server saved in $server_file"
+  tell "lontar token not sent: LONTAR_URL holds an \"@\", as a user name or password does, which the plugin does not accept. This session started without memory."
 fi
-if [ -n "$holder" ]; then
-  jq -cn --arg message "lontar token not sent: $holder holds a user name or password, which the plugin does not accept. This session started without memory." '{systemMessage: $message}'
-  exit 0
+if [[ "$server" == *@* ]]; then
+  tell "lontar token not sent: the server saved in $server_file holds an \"@\", as a user name or password does, which the plugin does not accept. This session started without memory."
 fi
 
-if [ -z "$server" ] || [ "$url" != "$server" ]; then
-  # Shown in the terminal, and possibly set by a repository.
-  shown="${url//[[:cntrl:]]/}"
-  if [ -z "$server" ]; then
-    # The command names the variable, never its value: the value could carry
-    # shell syntax into a line the user is told to run.
-    message="lontar token not sent: no server address is saved in $server_file. This session started without memory. If $shown is your server, save it by running: printf '%s\\n' \"\$LONTAR_URL\" > \"$server_file\""
-  else
-    message="lontar token not sent: LONTAR_URL is $shown, but the server saved in $server_file is $server. This session started without memory."
-  fi
-  jq -cn --arg message "$message" '{systemMessage: $message}'
-  exit 0
+# Shown in the terminal, and possibly set by a repository.
+shown="${url//[[:cntrl:]]/}"
+if [ -z "$server" ]; then
+  # The command names the variable, never its value: the value could carry
+  # shell syntax into a line the user is told to run.
+  tell "lontar token not sent: no server address is saved in $server_file. This session started without memory. If $shown is your server, save it by running: printf '%s\\n' \"\$LONTAR_URL\" > \"$server_file\""
+fi
+if [ "$url" != "$server" ]; then
+  tell "lontar token not sent: LONTAR_URL is $shown, but the server saved in $server_file is $server. This session started without memory."
 fi
 
 # Name the project the facts are read for: the render's first line says to use
@@ -151,8 +147,7 @@ status="${response##*$'\n'}"
 body="${response%$'\n'*}"
 
 if [ "$status" = "401" ]; then
-  jq -cn '{systemMessage: "lontar token rejected: this session started without memory. Check ~/.config/lontar/credentials."}'
-  exit 0
+  tell "lontar token rejected: this session started without memory. Check ~/.config/lontar/credentials."
 fi
 [ "$status" = "200" ] || exit 0
 

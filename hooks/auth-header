@@ -37,7 +37,7 @@ target="${target%/mcp}"
 target="${target%/}"
 # Any "@" is refused and neither address shown (hooks/session-recall says why).
 if [[ "$target$server" == *@* ]]; then
-  printf 'lontar: token not sent: LONTAR_URL or the server saved in %s holds a user name or password\n' "$server_file" >&2
+  printf 'lontar: token not sent: LONTAR_URL or the server saved in %s holds an "@", as a user name or password does\n' "$server_file" >&2
   exit 1
 fi
 if [ -z "$server" ]; then

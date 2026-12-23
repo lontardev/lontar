@@ -70,7 +70,6 @@ beforeAll(async () => {
     throw new Error("expected a TCP address");
   }
   url = `http://127.0.0.1:${String(address.port)}`;
-  writeFileSync(serverFile, `${url}\n`);
 });
 
 afterAll(() => {
@@ -81,6 +80,9 @@ afterAll(() => {
 beforeEach(() => {
   seen.length = 0;
   reply = toolReply("- a fact [proj] (id=1)");
+  // The server the hook may send the token to; a test that needs another one
+  // overwrites it.
+  writeFileSync(serverFile, `${url}\n`);
 });
 
 interface Run {
@@ -126,6 +128,22 @@ const Injected = Schema.Struct({
   }),
 });
 const injected = (stdout: string) => Schema.decodeUnknownSync(Injected)(JSON.parse(stdout));
+const systemMessage = (stdout: string): string =>
+  Schema.decodeUnknownSync(Schema.Struct({ systemMessage: Schema.String }))(JSON.parse(stdout))
+    .systemMessage;
+
+/**
+ * A fresh directory holding the token in `credentials` and, unless `saved` is
+ * undefined, a `server` file with that content.
+ */
+const configDir = (saved: string | undefined): string => {
+  const dir = mkdtempSync(join(tmpdir(), "lontar-hook-config-"));
+  writeFileSync(join(dir, "credentials"), `${TOKEN}\n`);
+  if (saved !== undefined) {
+    writeFileSync(join(dir, "server"), saved);
+  }
+  return dir;
+};
 
 const SentBody = Schema.Struct({
   method: Schema.String,
@@ -189,10 +207,7 @@ describe("session-recall hook", () => {
     reply = { status: 401, body: "" };
     const result = await run();
     expect(result.status).toBe(0);
-    const parsed = Schema.decodeUnknownSync(Schema.Struct({ systemMessage: Schema.String }))(
-      JSON.parse(result.stdout),
-    );
-    expect(parsed.systemMessage).toContain("lontar token rejected");
+    expect(systemMessage(result.stdout)).toContain("lontar token rejected");
   });
 
   it("CONTRACT: a network error exits 0 printing nothing", async () => {
@@ -201,18 +216,12 @@ describe("session-recall hook", () => {
     const closed = "http://127.0.0.1:1";
     writeFileSync(serverFile, `${closed}\n`);
     const result = await run(undefined, { LONTAR_URL: closed });
-    writeFileSync(serverFile, `${url}\n`);
     expect(result).toEqual(silent);
   });
-
-  const systemMessage = (stdout: string): string =>
-    Schema.decodeUnknownSync(Schema.Struct({ systemMessage: Schema.String }))(JSON.parse(stdout))
-      .systemMessage;
 
   it("CONTRACT: never calls a server other than the saved one, and says so", async () => {
     writeFileSync(serverFile, "https://memory.example\n");
     const result = await run();
-    writeFileSync(serverFile, `${url}\n`);
     expect(seen).toHaveLength(0);
     expect(result.status).toBe(0);
     expect(systemMessage(result.stdout)).toBe(
@@ -226,11 +235,7 @@ describe("session-recall hook", () => {
   ])(
     "CONTRACT: calls no server when the server file %s, and says how to save one",
     async (_label, saved) => {
-      const dir = mkdtempSync(join(tmpdir(), "lontar-hook-server-"));
-      writeFileSync(join(dir, "credentials"), `${TOKEN}\n`);
-      if (saved !== undefined) {
-        writeFileSync(join(dir, "server"), saved);
-      }
+      const dir = configDir(saved);
       const result = await run(undefined, { LONTAR_CREDENTIALS: join(dir, "credentials") });
       expect(seen).toHaveLength(0);
       expect(result.status).toBe(0);
@@ -244,7 +249,6 @@ describe("session-recall hook", () => {
     await run(undefined, { LONTAR_URL: `${url}/` });
     writeFileSync(serverFile, `${url}/\n`);
     await run();
-    writeFileSync(serverFile, `${url}\n`);
     expect(seen.map((request) => request.url)).toEqual(["/mcp", "/mcp"]);
   });
 
@@ -267,11 +271,7 @@ describe("session-recall hook", () => {
       ["no server saved", false],
     ])("CONTRACT: gets no token and is not shown, with %s", async (_label, save) => {
       const address = url.replace("http://", prefix);
-      const dir = mkdtempSync(join(tmpdir(), "lontar-hook-at-"));
-      writeFileSync(join(dir, "credentials"), `${TOKEN}\n`);
-      if (save) {
-        writeFileSync(join(dir, "server"), `${address}\n`);
-      }
+      const dir = configDir(save ? `${address}\n` : undefined);
       const result = await run(undefined, {
         LONTAR_URL: address,
         LONTAR_CREDENTIALS: join(dir, "credentials"),
@@ -279,9 +279,9 @@ describe("session-recall hook", () => {
       expect(seen).toHaveLength(0);
       expect(result.status).toBe(0);
       expect(systemMessage(result.stdout)).toBe(
-        "lontar token not sent: LONTAR_URL holds a user name or password, which the plugin does not accept. This session started without memory.",
+        'lontar token not sent: LONTAR_URL holds an "@", as a user name or password does, which the plugin does not accept. This session started without memory.',
       );
-      expect(result.stdout).not.toContain("hunter2");
+      // The end of the password in every form above, the one with a slash too.
       expect(result.stdout).not.toContain("ter2");
     });
   });
@@ -289,11 +289,10 @@ describe("session-recall hook", () => {
   it("CONTRACT: does not show a password held in the saved address", async () => {
     writeFileSync(serverFile, `${url.replace("http://", "http://someone:hunter2@")}\n`);
     const result = await run();
-    writeFileSync(serverFile, `${url}\n`);
     expect(seen).toHaveLength(0);
     expect(result.status).toBe(0);
     expect(systemMessage(result.stdout)).toBe(
-      `lontar token not sent: the server saved in ${serverFile} holds a user name or password, which the plugin does not accept. This session started without memory.`,
+      `lontar token not sent: the server saved in ${serverFile} holds an "@", as a user name or password does, which the plugin does not accept. This session started without memory.`,
     );
     expect(result.stdout).not.toContain("hunter2");
   });
