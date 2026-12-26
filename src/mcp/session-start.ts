@@ -33,6 +33,21 @@ const lineCost = (line: string): number => 1 + line.length;
 const totalCost = (lines: readonly string[]): number =>
   lines.reduce((sum, line) => sum + lineCost(line), 0);
 
+/** The lines before the first one that would push them past `room`. */
+const linesThatFit = (lines: readonly string[], room: number): readonly string[] => {
+  let used = 0;
+  let count = 0;
+  for (const line of lines) {
+    used += lineCost(line);
+    if (used > room) {
+      break;
+    }
+    count += 1;
+  }
+
+  return lines.slice(0, count);
+};
+
 /**
  * Fact lines newest first, cut before the first one that would push them — and
  * the closing line that says how many were cut — past `budget`, the room left
@@ -88,18 +103,28 @@ export const renderSessionStart = (result: RecallResult): string => {
 /** What a project-filtered session start is rendered from (spec §4). */
 export interface ProjectSessionStart {
   readonly project: string;
-  /** The project's facts and the `[me]` facts, newest first. */
-  readonly facts: readonly FactRow[];
-  readonly capTripped: boolean;
+  /** Newest first. Empty when the project is `me`. */
+  readonly projectFacts: readonly FactRow[];
+  /** Newest first. */
+  readonly meFacts: readonly FactRow[];
   /** Every subject's current-fact count, the project's and `me` included. */
   readonly counts: readonly SubjectCount[];
 }
 
 const ME_SUBJECT = "me";
 
+const factNoun = (count: number): string => (count === 1 ? "fact" : "facts");
+
 /** One line standing for every fact of a subject the session start leaves out. */
 export const countLine = (subject: string | null, count: number): string =>
-  `${subjectLabel(subject)}: ${count} ${count === 1 ? "fact" : "facts"}; call recall_facts to see them`;
+  `${subjectLabel(subject)}: ${count} ${factNoun(count)}; call recall_facts to see them`;
+
+/**
+ * Says how many facts of a subject whose facts are shown did not fit, or were
+ * past recall's cap. `hidden` is exact: it comes from the subject's count.
+ */
+export const moreOfSubjectLine = (subject: string, hidden: number): string =>
+  `${subject}: ${hidden} more ${factNoun(hidden)}; call recall_facts with subject "${subject}" to see them`;
 
 /** Closes the count lines that did not fit the budget. */
 export const moreSubjectsLine = (subjects: number, facts: number): string =>
@@ -118,25 +143,20 @@ const fitCountLines = (
   if (totalCost(lines) <= room) {
     return lines;
   }
-  let used = lineCost(moreSubjectsLine(others.length, totalFacts(others)));
-  const kept: string[] = [];
-  for (const line of lines) {
-    if (used + lineCost(line) > room) {
-      break;
-    }
-    kept.push(line);
-    used += lineCost(line);
-  }
+  const foldRoom = lineCost(moreSubjectsLine(others.length, totalFacts(others)));
+  const kept = linesThatFit(lines, room - foldRoom);
   const folded = others.slice(kept.length);
   return [...kept, moreSubjectsLine(folded.length, totalFacts(folded))];
 };
 
 /**
- * The project's and `[me]` facts in full, then one count line per other
- * subject, so another subject's facts stay visible as a count. The count lines
- * are budgeted before the facts (they sit after them in the output), so facts
- * get what is left, cut newest first as in `renderSessionStart`. Empty when there is
- * nothing to show: an empty space costs no context, so it gets no rule either.
+ * The project's facts, then the `[me]` facts, then a closing line for each of
+ * the two that has facts not shown, then one count line per other subject, so
+ * every fact left out stays visible in a count. All those lines are budgeted
+ * before the facts. Of the room left, `me` is sure of a quarter and the project
+ * of the rest, and either takes what the other does not use. Each side is cut
+ * newest first, as in `renderSessionStart`. Empty when there is nothing to show:
+ * an empty space costs no context, so it gets no rule either.
  */
 export const renderProjectSessionStart = (view: ProjectSessionStart): string => {
   const others = view.counts
@@ -145,21 +165,43 @@ export const renderProjectSessionStart = (view: ProjectSessionStart): string => 
     .sort(
       (a, b) => b.count - a.count || Order.string(subjectLabel(a.subject), subjectLabel(b.subject)),
     );
-  if (view.facts.length === 0 && others.length === 0) {
+  const countOf = (subject: string): number =>
+    view.counts.find((c) => c.subject === subject)?.count ?? 0;
+  // A project named `me` has the `[me]` side only.
+  const projectCount = view.project === ME_SUBJECT ? 0 : countOf(view.project);
+  const meCount = countOf(ME_SUBJECT);
+  const projectLines = view.projectFacts.map(renderSessionFactLine);
+  const meLines = view.meFacts.map(renderSessionFactLine);
+  if (projectLines.length === 0 && meLines.length === 0 && others.length === 0) {
     return "";
   }
 
-  const factLines = view.facts.map(renderSessionFactLine);
   const room = SESSION_START_LIMIT - READING_RULE.length;
   const allCountLines = others.map((c) => countLine(c.subject, c.count));
-  // When the facts and every count line fit together nothing is cut and no
-  // closing line is needed. Otherwise the facts' closing line must fit too, and
-  // is reserved at its widest, since the count lines are placed before the facts.
-  const factsCut = factLines.length > 0 && totalCost(factLines) + totalCost(allCountLines) > room;
-  const factsClosing = factsCut ? lineCost(moreFactsLine(factLines.length, true)) : 0;
-  const countLines = fitCountLines(others, allCountLines, room - factsClosing);
-  const shownFacts = cutFacts(factLines, room - totalCost(countLines), view.capTripped);
-  return [READING_RULE, ...shownFacts, ...countLines].join("\n");
+  const anythingHidden =
+    projectCount > projectLines.length ||
+    meCount > meLines.length ||
+    totalCost(projectLines) + totalCost(meLines) + totalCost(allCountLines) > room;
+  const closingLines = (projectHidden: number, meHidden: number): readonly string[] => [
+    ...(projectHidden > 0 ? [moreOfSubjectLine(view.project, projectHidden)] : []),
+    ...(meHidden > 0 ? [moreOfSubjectLine(ME_SUBJECT, meHidden)] : []),
+  ];
+  // Reserved at their widest, as if every fact of both subjects were hidden.
+  const closingRoom = anythingHidden ? totalCost(closingLines(projectCount, meCount)) : 0;
+  const countLines = fitCountLines(others, allCountLines, room - closingRoom);
+  const factRoom = room - closingRoom - totalCost(countLines);
+
+  const meSure = linesThatFit(meLines, Math.floor(factRoom / 4));
+  const projectShown = linesThatFit(projectLines, factRoom - totalCost(meSure));
+  const meShown = linesThatFit(meLines, factRoom - totalCost(projectShown));
+
+  return [
+    READING_RULE,
+    ...projectShown,
+    ...meShown,
+    ...closingLines(projectCount - projectShown.length, meCount - meShown.length),
+    ...countLines,
+  ].join("\n");
 };
 
 const ProjectName = Schema.String.pipe(Schema.minLength(1), Schema.maxLength(120));
@@ -176,24 +218,18 @@ export const sessionProject = (
 /**
  * Reads what a project-filtered session start renders: the project's current
  * facts and the `[me]` facts, each read under its own subject filter so another
- * project's newer facts cannot fill the recall cap first, merged newest first,
- * plus every subject's count. A project named `me` reads the `[me]` facts once.
+ * project's newer facts cannot fill the recall cap first, plus every subject's
+ * count. A project named `me` reads the `[me]` facts once.
  */
 export const readProjectSessionStart = (
   scope: SpaceScope,
   project: string,
 ): Effect.Effect<ProjectSessionStart, SqlError | InvalidRecallLimit, SqlClient.SqlClient> =>
   Effect.gen(function* () {
-    const subjects = project === ME_SUBJECT ? [project] : [project, ME_SUBJECT];
-    const results = yield* Effect.forEach(subjects, (subject) => recallFacts(scope, { subject }));
+    const projectFacts =
+      project === ME_SUBJECT ? [] : (yield* recallFacts(scope, { subject: project })).facts;
+    const meFacts = (yield* recallFacts(scope, { subject: ME_SUBJECT })).facts;
     const counts = yield* countCurrentFactsBySubject(scope);
-    return {
-      project,
-      // Equal (millisecond) timestamps keep the project's facts before the `me` facts.
-      facts: results
-        .flatMap((r) => r.facts)
-        .sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime()),
-      capTripped: results.some((r) => r.capTripped),
-      counts,
-    };
+
+    return { project, projectFacts, meFacts, counts };
   });
