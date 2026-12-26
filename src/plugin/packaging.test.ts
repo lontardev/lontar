@@ -169,10 +169,12 @@ describe("shipped plugin files", () => {
   // made when two facts in view contradict each other.
   it("CONTRACT: the remember skill starts no review from a session-start line", () => {
     const source = read("skills/remember/SKILL.md");
+    // The first `description:` line is the frontmatter's.
+    const description = /^description: (.*)$/m.exec(source)?.[1] ?? "";
     // Every line session start prints about hidden facts ends "to see them".
     expect(source).not.toContain("to see them");
     expect(source).not.toContain("more facts");
-    expect(source).toMatch(/^description: .*contradict/m);
+    expect(description).toContain("contradict");
   });
 
   // CONTRACT: the work sentence exists twice, in the server instructions and in
