@@ -7,6 +7,7 @@ import { READING_RULE } from "./reading-rule.js";
 import {
   countLine,
   moreFactsLine,
+  moreOfSubjectLine,
   moreSubjectsLine,
   renderProjectSessionStart,
   renderSessionStart,
@@ -177,18 +178,31 @@ const factOf = (i: number, subject: string | null, statementLength = 150): FactR
 });
 
 const projectView = (
-  facts: readonly FactRow[],
+  projectFacts: readonly FactRow[],
+  meFacts: readonly FactRow[],
   counts: readonly SubjectCount[],
-  capTripped = false,
-) => ({ project: "acme", facts, capTripped, counts });
+) => ({ project: "acme", projectFacts, meFacts, counts });
+
+const factsOf = (subject: string, count: number): readonly FactRow[] =>
+  Array.from({ length: count }, (_, i) => factOf(i, subject));
+
+/** The fact lines of a render that carry `subject`'s tag. */
+const linesTagged = (text: string, subject: string): readonly string[] =>
+  text.split("\n").filter((line) => line.startsWith("- ") && line.includes(` [${subject}] `));
+
+const MORE_OF = /^.+: \d+ more facts?; call recall_facts with subject ".+" to see them$/;
+
+const closingLines = (text: string): readonly string[] =>
+  text.split("\n").filter((line) => MORE_OF.test(line));
 
 const MORE_SUBJECTS = /^(\d+) more subjects: (\d+) facts; call recall_facts to see them$/;
 
 describe("renderProjectSessionStart", () => {
   it("CONTRACT: injects this project's and [me] facts in full, then one count line per other subject", () => {
-    const facts = [factOf(1, "acme"), factOf(2, "me"), factOf(3, "acme")];
+    const projectFacts = [factOf(1, "acme"), factOf(3, "acme")];
+    const meFacts = [factOf(2, "me")];
     const text = renderProjectSessionStart(
-      projectView(facts, [
+      projectView(projectFacts, meFacts, [
         { subject: "acme", count: 2 },
         { subject: "me", count: 1 },
         { subject: "beta", count: 3 },
@@ -196,20 +210,27 @@ describe("renderProjectSessionStart", () => {
       ]),
     );
     expect(text).toBe(
-      expected(facts, [
-        "beta: 3 facts; call recall_facts to see them",
-        "gamma: 1 fact; call recall_facts to see them",
-      ]),
+      expected(
+        [...projectFacts, ...meFacts],
+        [
+          "beta: 3 facts; call recall_facts to see them",
+          "gamma: 1 fact; call recall_facts to see them",
+        ],
+      ),
     );
   });
 
   it("labels untagged facts (untagged)", () => {
     const facts = [factOf(1, "acme")];
     const text = renderProjectSessionStart(
-      projectView(facts, [
-        { subject: "acme", count: 1 },
-        { subject: null, count: 2 },
-      ]),
+      projectView(
+        facts,
+        [],
+        [
+          { subject: "acme", count: 1 },
+          { subject: null, count: 2 },
+        ],
+      ),
     );
     expect(text).toBe(expected(facts, ["(untagged): 2 facts; call recall_facts to see them"]));
   });
@@ -222,11 +243,11 @@ describe("renderProjectSessionStart", () => {
       { subject: "alpha", count: 2 },
       { subject: "beta", count: 5 },
     ];
-    expect(renderProjectSessionStart(projectView(facts, counts)).split("\n").slice(2)).toEqual([
-      countLine("beta", 5),
-      countLine("alpha", 2),
-      countLine("zeta", 2),
-    ]);
+    expect(
+      renderProjectSessionStart(projectView(facts, [], counts))
+        .split("\n")
+        .slice(2),
+    ).toEqual([countLine("beta", 5), countLine("alpha", 2), countLine("zeta", 2)]);
 
     // Code-unit order, not locale order: "(" < "B" < "b", where localeCompare puts "b" before "B".
     const ties = [
@@ -234,17 +255,17 @@ describe("renderProjectSessionStart", () => {
       { subject: "B", count: 1 },
       { subject: null, count: 1 },
     ];
-    expect(renderProjectSessionStart(projectView(facts, ties)).split("\n").slice(2)).toEqual([
-      countLine(null, 1),
-      countLine("B", 1),
-      countLine("b", 1),
-    ]);
+    expect(
+      renderProjectSessionStart(projectView(facts, [], ties))
+        .split("\n")
+        .slice(2),
+    ).toEqual([countLine(null, 1), countLine("B", 1), countLine("b", 1)]);
   });
 
   it("injects [me] facts and every count line when no fact carries the project", () => {
     const facts = [factOf(1, "me")];
     const text = renderProjectSessionStart({
-      ...projectView(facts, [
+      ...projectView([], facts, [
         { subject: "me", count: 1 },
         { subject: "acme", count: 4 },
       ]),
@@ -254,45 +275,58 @@ describe("renderProjectSessionStart", () => {
   });
 
   it("is empty when it has no fact to show and no other subject", () => {
-    expect(renderProjectSessionStart(projectView([], []))).toBe("");
+    expect(renderProjectSessionStart(projectView([], [], []))).toBe("");
   });
 
   it("CONTRACT: never exceeds 8,000 characters, cutting facts but never count lines", () => {
-    const facts = Array.from({ length: 120 }, (_, i) => factOf(i, "acme"));
+    const facts = factsOf("acme", 120);
+    const meFacts = factsOf("me", 40);
     const others = ["s1", "s2", "s3", "s4", "s5"].map((subject, i) => ({
       subject,
       count: 9 - i,
     }));
     const countLines = others.map((c) => countLine(c.subject, c.count));
-    const text = renderProjectSessionStart(
-      projectView(facts, [{ subject: "acme", count: 120 }, ...others]),
-    );
+    const counts = [{ subject: "acme", count: 120 }, { subject: "me", count: 40 }, ...others];
+    const text = renderProjectSessionStart(projectView(facts, meFacts, counts));
     const lines = text.split("\n");
+    const shown = linesTagged(text, "acme").length;
+    const shownMe = linesTagged(text, "me").length;
 
     expect(text.length).toBeLessThanOrEqual(SESSION_START_LIMIT);
-    expect(lines.slice(-5)).toEqual(countLines);
-    const shown = lines.length - 1 - 1 - 5;
-    expect(lines.at(-6)).toBe(moreFactsLine(120 - shown, false));
     expect(shown).toBeGreaterThan(0);
-    expect(lines.slice(1, 1 + shown)).toEqual(facts.slice(0, shown).map(renderSessionFactLine));
-
-    // Exact: one more fact would not have fit.
-    const oneMore = expected(facts.slice(0, shown + 1), [
-      moreFactsLine(120 - shown - 1, false),
+    expect(shownMe).toBeGreaterThan(0);
+    expect(lines).toEqual([
+      READING_RULE,
+      ...facts.slice(0, shown).map(renderSessionFactLine),
+      ...meFacts.slice(0, shownMe).map(renderSessionFactLine),
+      moreOfSubjectLine("acme", 120 - shown),
+      moreOfSubjectLine("me", 40 - shownMe),
       ...countLines,
     ]);
+
+    // Exact: one more fact would not have fit.
+    const oneMore = expected(
+      [...facts.slice(0, shown), ...meFacts.slice(0, shownMe + 1)],
+      [
+        moreOfSubjectLine("acme", 120 - shown),
+        moreOfSubjectLine("me", 40 - shownMe - 1),
+        ...countLines,
+      ],
+    );
     expect(oneMore.length).toBeGreaterThan(SESSION_START_LIMIT);
 
-    // Count lines that crowd the facts out must still leave room for the facts' own
-    // closing line, whatever width they happen to leave the budget at.
+    // Count lines that crowd the facts out must still leave room for both closing
+    // lines, whatever width they happen to leave the budget at.
     for (let width = 100; width <= 120; width++) {
       const crowding = Array.from({ length: 80 }, (_, i) => ({
         subject: String(i).padStart(3, "0").padEnd(width, "x"),
         count: 1,
       }));
-      const crowded = renderProjectSessionStart(projectView(facts, crowding));
+      const crowded = renderProjectSessionStart(
+        projectView(facts, meFacts, [...counts.slice(0, 2), ...crowding]),
+      );
       expect(crowded.length).toBeLessThanOrEqual(SESSION_START_LIMIT);
-      expect(crowded.split("\n").some((line) => MORE.test(line))).toBe(true);
+      expect(closingLines(crowded)).toHaveLength(2);
     }
   });
 
@@ -300,6 +334,7 @@ describe("renderProjectSessionStart", () => {
     const names = Array.from({ length: 80 }, (_, i) => String(i).padStart(3, "0").padEnd(120, "x"));
     const text = renderProjectSessionStart(
       projectView(
+        [],
         [],
         names.map((subject) => ({ subject, count: 1 })),
       ),
@@ -325,12 +360,70 @@ describe("renderProjectSessionStart", () => {
     expect(oneMore.length).toBeGreaterThan(SESSION_START_LIMIT);
   });
 
-  it("marks the hidden-fact count as a floor when a read tripped its cap", () => {
-    const facts = Array.from({ length: 120 }, (_, i) => factOf(i, "acme"));
+  it.each([
+    { project: 100, me: 2 },
+    { project: 2, me: 100 },
+    { project: 0, me: 100 },
+  ])("either side uses the other's unused room ($project project, $me me)", ({ project, me }) => {
     const text = renderProjectSessionStart(
-      projectView(facts, [{ subject: "acme", count: 120 }], true),
+      projectView(factsOf("acme", project), factsOf("me", me), [
+        { subject: "acme", count: project },
+        { subject: "me", count: me },
+      ]),
     );
-    expect(MORE.exec(text.split("\n").at(-1) ?? "")?.[2]).toBe("+");
+    const [small, large] = project < me ? (["acme", "me"] as const) : (["me", "acme"] as const);
+
+    expect(linesTagged(text, small)).toHaveLength(Math.min(project, me));
+    expect(linesTagged(text, large).length).toBeGreaterThan(30);
+    expect(closingLines(text)).toEqual([
+      moreOfSubjectLine(large, Math.max(project, me) - linesTagged(text, large).length),
+    ]);
+    expect(text.length).toBeGreaterThan(7_700);
+    expect(text.length).toBeLessThanOrEqual(SESSION_START_LIMIT);
+  });
+
+  it("gives a project named me one closing line", () => {
+    const text = renderProjectSessionStart({
+      ...projectView([], factsOf("me", 100), [{ subject: "me", count: 100 }]),
+      project: "me",
+    });
+    expect(closingLines(text)).toEqual([
+      moreOfSubjectLine("me", 100 - linesTagged(text, "me").length),
+    ]);
+  });
+
+  it("CONTRACT: the hidden count is exact when the subject holds more than recall fetched", () => {
+    const text = renderProjectSessionStart(
+      projectView(factsOf("acme", 200), [], [{ subject: "acme", count: 300 }]),
+    );
+    expect(text.split("\n").at(-1)).toBe(
+      moreOfSubjectLine("acme", 300 - linesTagged(text, "acme").length),
+    );
+  });
+
+  it("CONTRACT: reserves the closing line when every fetched fact would fit but more exist", () => {
+    // The last statement is padded so the fetched lines fill the budget exactly:
+    // only the closing line, for the fact recall did not fetch, forces a cut.
+    const head = factsOf("acme", 40);
+    const headLength = expected(head, []).length;
+    const emptyLine = renderSessionFactLine({ ...factOf(40, "acme"), statement: "" });
+    const facts = [
+      ...head,
+      factOf(40, "acme", SESSION_START_LIMIT - headLength - 1 - emptyLine.length),
+    ];
+    expect(expected(facts, []).length).toBe(SESSION_START_LIMIT);
+
+    const text = renderProjectSessionStart(
+      projectView(facts, [], [{ subject: "acme", count: 42 }]),
+    );
+    expect(text.length).toBeLessThanOrEqual(SESSION_START_LIMIT);
+    expect(closingLines(text)).toEqual([moreOfSubjectLine("acme", 2)]);
+  });
+
+  it("says fact, not facts, for one hidden fact", () => {
+    expect(moreOfSubjectLine("acme", 1)).toBe(
+      'acme: 1 more fact; call recall_facts with subject "acme" to see them',
+    );
   });
 });
 

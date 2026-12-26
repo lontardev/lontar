@@ -430,9 +430,8 @@ describe("recall_facts at session start", () => {
     byName("recall_facts").handle(personal, args, "test-source", { sessionStart: true, project });
   const seed = (subject: string | undefined, statement: string) =>
     rememberFact(personal, { statement, subject, source: "test-source" });
-  // A fact with an explicit recorded_at, for an assertion on order across
-  // subjects: two consecutive inserts can share a millisecond of now(), and the
-  // session start merges its two recalls by that millisecond.
+  // A fact with an explicit recorded_at, for an assertion that relies on which
+  // fact is newer: two consecutive inserts can share a millisecond of now().
   const seedAt = (subject: string, statement: string, recordedAt: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -499,7 +498,7 @@ describe("recall_facts at session start", () => {
         };
         return {
           text: yield* recallFor("acme"),
-          lines: [lineFor("M1 personal fact"), lineFor("A1 acme fact")],
+          lines: [lineFor("A1 acme fact"), lineFor("M1 personal fact")],
         };
       }),
     );
@@ -511,6 +510,73 @@ describe("recall_facts at session start", () => {
         "(untagged): 1 fact; call recall_facts to see them",
       ].join("\n"),
     );
+  });
+
+  /** The statement `seedMany` gives the `g`th fact of `subject`. */
+  const nthStatement = (subject: string, g: number) =>
+    `${subject} fact ${String(g)} `.padEnd(150, "x");
+  // `n` facts of one subject, recorded one second apart after `from`.
+  const seedMany = (subject: string, n: number, from: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO fact (space_id, statement, subject, valid_from, recorded_at, source)
+        SELECT 'personal', rpad(${subject}::text || ' fact ' || g || ' ', 150, 'x'), ${subject},
+          ${from}::timestamptz, ${from}::timestamptz + make_interval(secs => g), 'test-source'
+        FROM generate_series(1, ${n}::int) AS g
+      `;
+    });
+  const factLinesOf = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
+  /** The session start for `acme` when it and `me` each hold more than the budget. */
+  const bothOverBudget = Effect.gen(function* () {
+    yield* seedSpaces;
+    yield* seedMany("me", 100, "2026-10-01T10:00:00Z");
+    yield* seedMany("acme", 100, "2026-10-02T10:00:00Z");
+
+    return yield* recallFor("acme");
+  });
+
+  it("CONTRACT: newer me facts cannot crowd out the project's facts", async () => {
+    const text = await runDb(
+      Effect.gen(function* () {
+        yield* seedSpaces;
+        yield* seedMany("acme", 5, "2026-10-01T10:00:00Z");
+        yield* seedMany("me", 150, "2026-10-02T10:00:00Z");
+
+        return yield* recallFor("acme");
+      }),
+    );
+    const lines = factLinesOf(text);
+    // Among fact lines only: the reading rule above them says "[me]" too.
+    const firstMe = lines.findIndex((line) => line.includes(" [me] "));
+    for (let g = 1; g <= 5; g++) {
+      const at = lines.findIndex((line) => line.startsWith(`- ${nthStatement("acme", g)}`));
+      expect(at).toBeGreaterThan(-1);
+      expect(at).toBeLessThan(firstMe);
+    }
+    expect(lines.filter((line) => line.includes(" [me] ")).length).toBeGreaterThan(20);
+    expect(text.length).toBeLessThanOrEqual(8_000);
+  });
+
+  it("CONTRACT: me keeps a share when the project's facts could fill the budget", async () => {
+    const lines = factLinesOf(await runDb(bothOverBudget));
+    const chars = (of: readonly string[]) => of.join("").length;
+    const share = chars(lines.filter((line) => line.includes(" [me] "))) / chars(lines);
+    expect(share).toBeGreaterThan(0.2);
+    expect(share).toBeLessThan(0.3);
+  });
+
+  it("CONTRACT: each hidden subject is named with its exact count", async () => {
+    const text = await runDb(bothOverBudget);
+    for (const subject of ["acme", "me"]) {
+      const shown = factLinesOf(text).filter((line) =>
+        line.startsWith(`- ${subject} fact `),
+      ).length;
+      expect(text).toContain(
+        `${subject}: ${String(100 - shown)} more facts; call recall_facts with subject "${subject}" to see them`,
+      );
+    }
+    expect(text).not.toContain("more facts in lontar");
   });
 
   it("CONTRACT: other projects' newer facts cannot push this project's facts out", async () => {
