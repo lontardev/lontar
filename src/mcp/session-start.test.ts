@@ -198,7 +198,7 @@ const closingLines = (text: string): readonly string[] =>
 const MORE_SUBJECTS = /^(\d+) more subjects: (\d+) facts; call recall_facts to see them$/;
 
 describe("renderProjectSessionStart", () => {
-  it("CONTRACT: injects this project's and [me] facts in full, then one count line per other subject", () => {
+  it("CONTRACT: injects this project's facts, then [me] facts, then one count line per other subject", () => {
     const projectFacts = [factOf(1, "acme"), factOf(3, "acme")];
     const meFacts = [factOf(2, "me")];
     const text = renderProjectSessionStart(
@@ -328,6 +328,21 @@ describe("renderProjectSessionStart", () => {
       expect(crowded.length).toBeLessThanOrEqual(SESSION_START_LIMIT);
       expect(closingLines(crowded)).toHaveLength(2);
     }
+  });
+
+  it("CONTRACT: never skips a fact that does not fit to show a later, shorter one", () => {
+    const first = factOf(1, "acme");
+    const tooLong = factOf(2, "acme", SESSION_START_LIMIT);
+    const short = factOf(3, "acme");
+    // The short fact would fit: only the long one before it keeps it out.
+    expect(expected([first, short], [moreOfSubjectLine("acme", 1)]).length).toBeLessThanOrEqual(
+      SESSION_START_LIMIT,
+    );
+
+    const text = renderProjectSessionStart(
+      projectView([first, tooLong, short], [], [{ subject: "acme", count: 3 }]),
+    );
+    expect(text).toBe(expected([first], [moreOfSubjectLine("acme", 2)]));
   });
 
   it("CONTRACT: folds the count lines that do not fit into one more-subjects line", () => {

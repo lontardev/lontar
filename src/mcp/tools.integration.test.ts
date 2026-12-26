@@ -479,7 +479,7 @@ describe("recall_facts at session start", () => {
     expect(counts).toEqual({ afterSessionStart: 0, afterOrdinary: 1 });
   });
 
-  it("CONTRACT: with a project, session start injects that project's and [me] facts in full and counts the rest", async () => {
+  it("CONTRACT: with a project, session start injects that project's facts, then [me] facts, then one count line per other subject", async () => {
     const { text, lines } = await runDb(
       Effect.gen(function* () {
         yield* seedSpaces;
