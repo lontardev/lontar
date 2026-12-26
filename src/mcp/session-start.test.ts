@@ -36,7 +36,8 @@ const recall = (count: number, capTripped = false): RecallResult => ({
 
 /**
  * What both renderers lay out: the rule, the fact lines, then the lines after
- * them (the project render's count lines, or the session start's closing line).
+ * them (the project render's closing and count lines, or the session start's
+ * closing line).
  */
 const expected = (facts: readonly FactRow[], trailing: readonly string[]): string =>
   [READING_RULE, ...facts.map(renderSessionFactLine), ...trailing].join("\n");

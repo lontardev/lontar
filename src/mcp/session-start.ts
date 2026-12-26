@@ -113,16 +113,18 @@ export interface ProjectSessionStart {
 
 const ME_SUBJECT = "me";
 
+const factNoun = (count: number): string => (count === 1 ? "fact" : "facts");
+
 /** One line standing for every fact of a subject the session start leaves out. */
 export const countLine = (subject: string | null, count: number): string =>
-  `${subjectLabel(subject)}: ${count} ${count === 1 ? "fact" : "facts"}; call recall_facts to see them`;
+  `${subjectLabel(subject)}: ${count} ${factNoun(count)}; call recall_facts to see them`;
 
 /**
  * Says how many facts of a subject whose facts are shown did not fit, or were
  * past recall's cap. `hidden` is exact: it comes from the subject's count.
  */
 export const moreOfSubjectLine = (subject: string, hidden: number): string =>
-  `${subject}: ${hidden} more ${hidden === 1 ? "fact" : "facts"}; call recall_facts with subject "${subject}" to see them`;
+  `${subject}: ${hidden} more ${factNoun(hidden)}; call recall_facts with subject "${subject}" to see them`;
 
 /** Closes the count lines that did not fit the budget. */
 export const moreSubjectsLine = (subjects: number, facts: number): string =>
@@ -141,15 +143,8 @@ const fitCountLines = (
   if (totalCost(lines) <= room) {
     return lines;
   }
-  let used = lineCost(moreSubjectsLine(others.length, totalFacts(others)));
-  const kept: string[] = [];
-  for (const line of lines) {
-    if (used + lineCost(line) > room) {
-      break;
-    }
-    kept.push(line);
-    used += lineCost(line);
-  }
+  const foldRoom = lineCost(moreSubjectsLine(others.length, totalFacts(others)));
+  const kept = linesThatFit(lines, room - foldRoom);
   const folded = others.slice(kept.length);
   return [...kept, moreSubjectsLine(folded.length, totalFacts(folded))];
 };

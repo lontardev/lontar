@@ -583,15 +583,10 @@ describe("recall_facts at session start", () => {
     const text = await runDb(
       Effect.gen(function* () {
         yield* seedSpaces;
-        yield* seed("acme", "A1 acme fact");
-        const sql = yield* SqlClient.SqlClient;
+        yield* seedAt("acme", "A1 acme fact", "2026-10-01T10:00:00Z");
         // 200 beta facts, each recorded after the acme fact above, so an
         // unfiltered recall (newest 200 first) would drop it.
-        yield* sql`
-          INSERT INTO fact (space_id, statement, subject, valid_from, recorded_at, source)
-          SELECT 'personal', 'beta fact ' || g, 'beta', now(), now() + (g || ' seconds')::interval, 'test-source'
-          FROM generate_series(1, 200) AS g
-        `;
+        yield* seedMany("beta", 200, "2026-10-02T10:00:00Z");
         return yield* recallFor("acme");
       }),
     );
