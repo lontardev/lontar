@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { moreFactsLine } from "../mcp/session-start.js";
 import { CAP_WARNING_LEAD, SUBJECT_LIST_LEAD, subjectLabel } from "../services/fact-store.js";
 import { WORK_RULE } from "../mcp/work-rule.js";
 
@@ -165,13 +164,17 @@ describe("shipped plugin files", () => {
     expect(source).not.toContain("${");
   });
 
-  // CONTRACT: review mode's session-start trigger is the closing line the server
-  // prints when it cuts the render; rewording that line must fail here, not
-  // silently stop the skill from offering reviews.
-  it("CONTRACT: the remember skill quotes the session-start closing line", () => {
+  // CONTRACT: facts hidden at session start are normal, so the skill starts no
+  // review from a session-start line. A review is the user's request, or an offer
+  // made when two facts in view contradict each other.
+  it("CONTRACT: the remember skill starts no review from a session-start line", () => {
     const source = read("skills/remember/SKILL.md");
-    expect(source).toContain(moreFactsLine(14, false));
-    expect(source).toContain(`"${moreFactsLine(14, false).replace("14", "N")}"`);
+    // The first `description:` line is the frontmatter's.
+    const description = /^description: (.*)$/m.exec(source)?.[1] ?? "";
+    // Every line session start prints about hidden facts ends "to see them".
+    expect(source).not.toContain("to see them");
+    expect(source).not.toContain("more facts");
+    expect(description).toContain("contradict");
   });
 
   // CONTRACT: the work sentence exists twice, in the server instructions and in

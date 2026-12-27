@@ -1,6 +1,6 @@
 ---
 name: remember
-description: Use when a session produced something worth keeping — a decision and why it was taken, an assumption that turned out wrong, an environment fact learned the hard way, a preference the user stated — when the user says "remember this", "save that", "note that down", "add to memory", or when a session is wrapping up ("that's all for today", "let's stop here"). Also use when something already recorded is now wrong or out of date, when the user asks to review, audit or clean up their facts or says their memory is stale, and at the start of any session whose injected facts end with "N more facts in lontar; call recall_facts to see them", even when the first message is about something else, since that line means the store needs a review. Load it before any remember_fact, remember_note or revise_fact call, including a call only written out or proposed, and before choosing between corrected and ended.
+description: Use when a session produced something worth keeping — a decision and why it was taken, an assumption that turned out wrong, an environment fact learned the hard way, a preference the user stated — when the user says "remember this", "save that", "note that down", "add to memory", or when a session is wrapping up ("that's all for today", "let's stop here"). Also use when something already recorded is now wrong or out of date, when the user asks to review, audit or clean up their facts or says their memory is stale, and when two recorded facts contradict each other. Load it before any remember_fact, remember_note or revise_fact call, including a call only written out or proposed, and before choosing between corrected and ended.
 ---
 
 lontar keeps two kinds of memory: **facts**, short claims about what is true now, and **notes**, longer records of what happened and why. This skill writes both, in one of two modes.
@@ -8,7 +8,7 @@ lontar keeps two kinds of memory: **facts**, short claims about what is true now
 **Two modes.**
 
 - **Capture** is the default. It runs when the user asks you to remember something, when a decision is made, when something recorded turns out wrong or out of date, and when the session is wrapping up. Capture records what this session produced, and only that: it never starts a review of unrelated facts.
-- **Review** runs when the user asks to review, audit or clean up their facts, or says their memory is stale. When the facts recalled at session start end with a line such as "14 more facts in lontar; call recall_facts to see them" (or "14+ more facts", when recall itself hit its cap), the store has grown past what a session can see: answer what the user asked, offer a review in one line, and start it only when the user says yes.
+- **Review** runs when the user asks to review, audit or clean up their facts, or says their memory is stale. When two facts in view contradict each other, answer what the user asked, name the two facts and offer a review in one line, and start it only when the user says yes.
 - Session end selects capture, never review.
 
 **Where each thing goes.**
