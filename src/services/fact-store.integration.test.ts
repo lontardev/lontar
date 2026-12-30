@@ -14,13 +14,14 @@ import { SpaceId } from "../schema/ids.js";
 import { unsafeMakeSpaceScope } from "../schema/space-scope.js";
 import {
   FACT_CAP,
+  FACT_LINES_CAP,
   countCurrentFactsBySubject,
-  estimateTokens,
   recallFacts,
   rememberFact,
   reviseFact,
 } from "./fact-store.js";
 import { runDb } from "../test-helpers/db.js";
+import { renderFactLine } from "../domain/fact-line.js";
 import { Schema } from "effect";
 
 beforeAll(async () => {
@@ -209,26 +210,29 @@ describe("recallFacts", () => {
     expect(statements).not.toContain("fact 1");
   });
 
-  it("trips the token cap before the count cap when statements are long", async () => {
+  it("CONTRACT: the character cap counts each fact's whole rendered line", async () => {
     const result = await runDb(
       Effect.gen(function* () {
         yield* seedSpaces;
         const sql = yield* SqlClient.SqlClient;
-        // 100 rows of 500 chars ~= 12.5K tokens: under the 200-row cap, over 10K tokens.
+        // A 360-character statement renders as a 449-character line, 450 with its
+        // newline, so the newest 100 facts fill the 45,000-character cap exactly.
+        // The older facts are short, so a cap that forgot the newlines, or counted
+        // statements alone, would let more of them in.
         yield* sql`
           INSERT INTO fact (space_id, statement, valid_from, recorded_at, source)
-          SELECT 'personal', repeat('x', 500), now(), now() + (g || ' seconds')::interval, 'test'
-          FROM generate_series(1, 100) AS g
+          SELECT 'personal', CASE WHEN g > 50 THEN repeat('x', 360) ELSE 'x' END,
+                 now(), now() + (g || ' seconds')::interval, 'test'
+          FROM generate_series(1, 150) AS g
         `;
         return yield* recallFacts(personal, {});
       }),
     );
 
+    const rendered = result.facts.reduce((sum, f) => sum + renderFactLine(f).length + 1, 0);
+    expect(rendered).toBe(FACT_LINES_CAP);
+    expect(result.facts).toHaveLength(100);
     expect(result.capTripped).toBe(true);
-    expect(result.facts.length).toBeLessThan(100);
-    expect(estimateTokens(result.facts.map((f) => f.statement).join("\n"))).toBeLessThanOrEqual(
-      10_000,
-    );
   });
 
   it("does not trip either cap on a small store", async () => {

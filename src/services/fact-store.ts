@@ -1,6 +1,8 @@
 import { SqlClient } from "@effect/sql";
 import type { SqlError } from "@effect/sql/SqlError";
 import { DateTime, Effect, Schema } from "effect";
+import { renderFactLine } from "../domain/fact-line.js";
+import { linesThatFit } from "../domain/line-budget.js";
 import type { TemporalFilter } from "../domain/temporal.js";
 import {
   beliefAt,
@@ -20,16 +22,19 @@ import { FactId } from "../schema/ids.js";
 import type { SpaceScope } from "../schema/space-scope.js";
 import { readList, writeSpace } from "../schema/space-scope.js";
 
-/** Both bounds are tunable; whichever trips first wins (spec section 6). */
+/**
+ * The most facts one recall returns. This and `FACT_LINES_CAP` are both tunable;
+ * whichever trips first wins (spec section 6).
+ */
 export const FACT_CAP = 200;
-export const TOKEN_CAP = 10_000;
 
 /**
- * Deliberately crude: a character-quarter approximation. The cap exists to keep
- * a dump from blowing the context window, and a tokenizer dependency would cost
- * more than the precision is worth at these volumes.
+ * The most characters of fact lines one recall returns, counted as rendered.
+ * Claude Code shows an MCP text result of up to 50,000 characters whole and only
+ * a 2 KB preview of a longer one (measured on 2.1.358), so this leaves 5,000 for
+ * the reading rule and the cap warning.
  */
-export const estimateTokens = (rendered: string): number => Math.ceil(rendered.length / 4);
+export const FACT_LINES_CAP = 45_000;
 
 export interface FactRow {
   readonly id: FactId;
@@ -241,11 +246,12 @@ export const SUBJECT_LIST_LEAD = "Facts by subject:";
  * A capped recall must go on saying so. In single-turn probes of the remember
  * skill's capture mode, the model read the subject it was about to write in
  * every run with this warning, in each form tried (all opening with
- * CAP_WARNING_LEAD), and in none of 12 runs without it. The skill's review mode
- * says that output without that lead holds every current fact. Re-run the probe
- * in docs/superpowers/plans/2026-12-08-capture-duplicate-check.md before
- * dropping the warning, rewording CAP_WARNING_LEAD or that skill sentence, or
- * moving the warning out of the tool's text output.
+ * CAP_WARNING_LEAD), and in none of the runs without it. That held with the
+ * warning after the facts and on line 2, where `renderFacts` puts it. The
+ * skill's review mode says that output without that lead holds every current
+ * fact. Re-run the probe in
+ * docs/superpowers/plans/2026-12-08-capture-duplicate-check.md before dropping
+ * or moving the warning, or rewording CAP_WARNING_LEAD or that skill sentence.
  */
 const capWarning = (shown: number, counts: readonly SubjectCount[], bySubject: boolean): string => {
   const list = counts.map((c) => `${subjectLabel(c.subject)} ${c.count}`).join(", ");
@@ -284,20 +290,12 @@ export const recallFacts = (
     const overCount = raw.length > cap;
     const candidates = raw.slice(0, cap).map(toRow);
 
-    // Token cap: accumulate newest-first and stop before crossing the bound.
-    const kept: FactRow[] = [];
-    let tokens = 0;
-    for (const row of candidates) {
-      const cost = estimateTokens(row.statement) + 1;
-      if (tokens + cost > TOKEN_CAP) {
-        break;
-      }
-      tokens += cost;
-      kept.push(row);
-    }
+    // Character cap: the newest facts whose rendered lines fit.
+    const fitting = linesThatFit(candidates.map(renderFactLine), FACT_LINES_CAP).length;
+    const kept = candidates.slice(0, fitting);
 
-    const overTokens = kept.length < candidates.length;
-    const capTripped = overCount || overTokens;
+    const overLines = kept.length < candidates.length;
+    const capTripped = overCount || overLines;
 
     if (!capTripped) {
       return { facts: kept, capTripped, warning: null };
@@ -312,8 +310,8 @@ export const recallFacts = (
 
 /**
  * `countFactsBySubject` under current belief. The counts agree with what a
- * subject-filtered recall returns below its cap (recall stops at 200 facts or
- * about 10k tokens; the count does not).
+ * subject-filtered recall returns below its cap (recall stops at `FACT_CAP`
+ * facts or `FACT_LINES_CAP` characters; the count does not).
  */
 export const countCurrentFactsBySubject = (
   scope: SpaceScope,

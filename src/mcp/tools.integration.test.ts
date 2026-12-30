@@ -7,7 +7,7 @@ import { rememberNote } from "../services/note-store.js";
 import { SpaceId } from "../schema/ids.js";
 import { unsafeMakeSpaceScope } from "../schema/space-scope.js";
 import { runDb } from "../test-helpers/db.js";
-import { renderSessionFactLine } from "./fact-line.js";
+import { renderSessionFactLine } from "../domain/fact-line.js";
 import { READING_RULE } from "./reading-rule.js";
 import { TOOL_DEFINITIONS } from "./tools.js";
 
@@ -49,6 +49,9 @@ const seedSevenMatchingNotes = Effect.gen(function* () {
 // Two tool-use ids of the shape Claude Code sends (`toolu_` plus 24 characters).
 const TOOL_USE_A = "toolu_01AAAAAAAAAAAAAAAAAAAAAAAA";
 const TOOL_USE_B = "toolu_01BBBBBBBBBBBBBBBBBBBBBBBB";
+
+/** The longest MCP text result Claude Code shows whole (measured on 2.1.358; its docs agree). */
+const CLAUDE_CODE_RESULT_LIMIT = 50_000;
 
 const byName = (name: string) => {
   const tool = TOOL_DEFINITIONS.find((t) => t.name === name);
@@ -129,6 +132,32 @@ describe("tool handlers", () => {
     expect(result.text).toContain("prefers pnpm");
     expect(result.text).toContain("source=");
     expect(result.reads).toBe(1);
+  });
+
+  it("CONTRACT: a capped recall_facts fits what Claude Code shows whole, warning on line 2", async () => {
+    const text = await runDb(
+      Effect.gen(function* () {
+        yield* seedSpaces;
+        const sql = yield* SqlClient.SqlClient;
+        // Close to the real store's average line. The line break in each
+        // statement must be counted too.
+        yield* sql`
+          INSERT INTO fact (space_id, statement, subject, valid_from, recorded_at, source)
+          SELECT 'personal', repeat('x', 150) || chr(10) || repeat('y', 150), 'subject-' || (g % 30),
+                 now(), now() + (g || ' seconds')::interval, 'test'
+          FROM generate_series(1, 190) AS g
+        `;
+        return yield* byName("recall_facts").handle(personal, {}, "test-source");
+      }),
+    );
+
+    expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_RESULT_LIMIT);
+    const lines = text.split("\n");
+    expect(lines[0]).toBe(READING_RULE);
+    expect(lines[1]).toMatch(
+      /^⚠ dump-all has been outgrown: showing the \d+ most recently recorded/,
+    );
+    expect(lines[2]).toMatch(/^- x/);
   });
 
   it("returns 'No facts recorded for this space.' when there are none", async () => {

@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { FactId } from "../schema/ids.js";
 import type { FactRow, RecallResult, SubjectCount } from "../services/fact-store.js";
-import { renderSessionFactLine } from "./fact-line.js";
+import { renderSessionFactLine } from "../domain/fact-line.js";
 import { READING_RULE } from "./reading-rule.js";
 import {
   countLine,
