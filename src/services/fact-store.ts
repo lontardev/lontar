@@ -21,7 +21,10 @@ import { FactId } from "../schema/ids.js";
 import type { SpaceScope } from "../schema/space-scope.js";
 import { readList, writeSpace } from "../schema/space-scope.js";
 
-/** Both bounds are tunable; whichever trips first wins (spec section 6). */
+/**
+ * The most facts one recall returns. This and `FACT_LINES_CAP` are both tunable;
+ * whichever trips first wins (spec section 6).
+ */
 export const FACT_CAP = 200;
 
 /**

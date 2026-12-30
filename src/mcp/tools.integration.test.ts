@@ -140,7 +140,7 @@ describe("tool handlers", () => {
         yield* seedSpaces;
         const sql = yield* SqlClient.SqlClient;
         // Close to the real store's average line. The line break in each
-        // statement must neither move the warning nor go uncounted.
+        // statement must be counted too.
         yield* sql`
           INSERT INTO fact (space_id, statement, subject, valid_from, recorded_at, source)
           SELECT 'personal', repeat('x', 150) || chr(10) || repeat('y', 150), 'subject-' || (g % 30),
