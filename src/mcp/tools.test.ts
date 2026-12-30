@@ -1,7 +1,9 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
+import { renderFactLine } from "../domain/fact-line.js";
 import { FactId, NoteId } from "../schema/ids.js";
 import { DEFAULT_NOTE_LIMIT } from "../services/note-store.js";
+import { READING_RULE } from "./reading-rule.js";
 import { renderFacts, renderNotes, TOOL_DEFINITIONS } from "./tools.js";
 
 const byName = (name: string) => TOOL_DEFINITIONS.find((t) => t.name === name);
@@ -159,9 +161,12 @@ describe("renderFacts", () => {
     expect(rendered).not.toContain("toolu_01A9xQ7bKcLmN3pR5sT8vW2y");
   });
 
-  it("appends the cap-tripped warning when one is given", () => {
-    const rendered = renderFacts([baseFact], "dump-all has been outgrown");
-    expect(rendered).toContain("⚠ dump-all has been outgrown");
+  it("CONTRACT: puts the warning on line 2, between the reading rule and the facts", () => {
+    expect(renderFacts([baseFact], "dump-all has been outgrown").split("\n")).toEqual([
+      READING_RULE,
+      "⚠ dump-all has been outgrown",
+      renderFactLine(baseFact),
+    ]);
   });
 
   it("carries no warning marker when none is given", () => {

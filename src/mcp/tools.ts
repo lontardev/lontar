@@ -91,8 +91,11 @@ export const renderFacts = (facts: readonly FactRow[], warning: string | null): 
   if (facts.length === 0) {
     return "No facts recorded for this space.";
   }
-  const body = [READING_RULE, ...facts.map(renderFactLine)].join("\n");
-  return warning === null ? body : `${body}\n\n⚠ ${warning}`;
+  // The warning goes before the facts, so that a client that shows only the
+  // start of a long result still shows it.
+  const notice = warning === null ? [] : [`⚠ ${warning}`];
+
+  return [READING_RULE, ...notice, ...facts.map(renderFactLine)].join("\n");
 };
 
 export const renderNotes = (notes: readonly NoteRow[], totalMatches: number): string => {

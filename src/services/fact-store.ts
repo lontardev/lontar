@@ -242,11 +242,12 @@ export const SUBJECT_LIST_LEAD = "Facts by subject:";
  * A capped recall must go on saying so. In single-turn probes of the remember
  * skill's capture mode, the model read the subject it was about to write in
  * every run with this warning, in each form tried (all opening with
- * CAP_WARNING_LEAD), and in none of 12 runs without it. The skill's review mode
- * says that output without that lead holds every current fact. Re-run the probe
- * in docs/superpowers/plans/2026-12-08-capture-duplicate-check.md before
- * dropping the warning, rewording CAP_WARNING_LEAD or that skill sentence, or
- * moving the warning out of the tool's text output.
+ * CAP_WARNING_LEAD), and in none of the runs without it. That held with the
+ * warning after the facts and on line 2, where `renderFacts` puts it. The
+ * skill's review mode says that output without that lead holds every current
+ * fact. Re-run the probe in
+ * docs/superpowers/plans/2026-12-08-capture-duplicate-check.md before dropping
+ * or moving the warning, or rewording CAP_WARNING_LEAD or that skill sentence.
  */
 const capWarning = (shown: number, counts: readonly SubjectCount[], bySubject: boolean): string => {
   const list = counts.map((c) => `${subjectLabel(c.subject)} ${c.count}`).join(", ");

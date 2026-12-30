@@ -134,7 +134,7 @@ describe("tool handlers", () => {
     expect(result.reads).toBe(1);
   });
 
-  it("CONTRACT: a capped recall_facts fits what Claude Code shows whole", async () => {
+  it("CONTRACT: a capped recall_facts fits what Claude Code shows whole, warning on line 2", async () => {
     const text = await runDb(
       Effect.gen(function* () {
         yield* seedSpaces;
@@ -151,8 +151,13 @@ describe("tool handlers", () => {
       }),
     );
 
-    expect(text).toContain("dump-all has been outgrown");
     expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_RESULT_LIMIT);
+    const lines = text.split("\n");
+    expect(lines[0]).toBe(READING_RULE);
+    expect(lines[1]).toMatch(
+      /^⚠ dump-all has been outgrown: showing the \d+ most recently recorded/,
+    );
+    expect(lines[2]).toMatch(/^- x/);
   });
 
   it("returns 'No facts recorded for this space.' when there are none", async () => {
