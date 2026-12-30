@@ -16,7 +16,7 @@ import { forgetFact, recallFacts, rememberFact, reviseFact } from "../services/f
 import type { NoteRow } from "../services/note-store.js";
 import { forgetNote, rememberNote, searchNotes } from "../services/note-store.js";
 import { withUsage } from "../services/usage-log.js";
-import { renderFactLine } from "./fact-line.js";
+import { renderFactLine } from "../domain/fact-line.js";
 import { READING_RULE } from "./reading-rule.js";
 import {
   readProjectSessionStart,

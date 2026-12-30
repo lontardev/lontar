@@ -7,7 +7,7 @@ import { rememberNote } from "../services/note-store.js";
 import { SpaceId } from "../schema/ids.js";
 import { unsafeMakeSpaceScope } from "../schema/space-scope.js";
 import { runDb } from "../test-helpers/db.js";
-import { renderSessionFactLine } from "./fact-line.js";
+import { renderSessionFactLine } from "../domain/fact-line.js";
 import { READING_RULE } from "./reading-rule.js";
 import { TOOL_DEFINITIONS } from "./tools.js";
 
