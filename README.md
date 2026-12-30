@@ -151,17 +151,18 @@ deploy the server.
 
 **claude.ai**
 
-Add a custom connector named `lontar` with the server's URL plus `/mcp`,
-Authentication **No sign-in**, and a request header `authorization` with the
-value `Bearer <token>` — a token of its own, such as `claude-ai`. Authentication
-settings cannot be edited after the connector is added; to change them, remove
-and re-add it.
+Add a custom connector named `lontar` with the server's URL plus `/mcp`, sign-in
+method **API key**, sent as `Authorization: Bearer`, and paste the token alone —
+a token of its own, such as `claude-ai`. The key cannot be edited after the
+connector is added; to change it, remove the connector, add it again and set its
+tool permissions again.
 
 To give claude.ai the capture-and-review skill, build its ZIP from a checkout of
 `main` with
 `git -C <your checkout> archive --format=zip --output=/tmp/remember.zip HEAD:skills remember`
-and upload it under **Customize > Skills**; upload it again after each change to
-the skill. Other agents that load `SKILL.md` folders take `skills/remember/` as is.
+and upload it under **Plugins** (**Add** > **Upload plugin**). After each change
+to the skill, open it there and choose **⋯** > **Upload new version**. Other
+agents that load `SKILL.md` folders take `skills/remember/` as is.
 
 **Other agents**
 
