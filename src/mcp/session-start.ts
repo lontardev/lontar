@@ -11,6 +11,7 @@ import {
 } from "../services/fact-store.js";
 import type { FactRow, RecallResult, SubjectCount } from "../services/fact-store.js";
 import { renderSessionFactLine } from "../domain/fact-line.js";
+import { lineCost, linesThatFit } from "../domain/line-budget.js";
 import { READING_RULE } from "./reading-rule.js";
 
 /**
@@ -22,31 +23,14 @@ import { READING_RULE } from "./reading-rule.js";
 export const SESSION_START_LIMIT = 8_000;
 
 /**
- * `+` when the recall itself tripped its 200-fact or 45,000-character cap: then
+ * `+` when the recall itself tripped `FACT_CAP` or `FACT_LINES_CAP`: then
  * the count is a floor, because the store holds more than recall fetched.
  */
 export const moreFactsLine = (hidden: number, capTripped: boolean): string =>
   `${hidden}${capTripped ? "+" : ""} more facts in lontar; call recall_facts to see them`;
 
-const lineCost = (line: string): number => 1 + line.length;
-
 const totalCost = (lines: readonly string[]): number =>
   lines.reduce((sum, line) => sum + lineCost(line), 0);
-
-/** The lines before the first one that would push them past `room`. */
-const linesThatFit = (lines: readonly string[], room: number): readonly string[] => {
-  let used = 0;
-  let count = 0;
-  for (const line of lines) {
-    used += lineCost(line);
-    if (used > room) {
-      break;
-    }
-    count += 1;
-  }
-
-  return lines.slice(0, count);
-};
 
 /**
  * Fact lines newest first, cut before the first one that would push them — and
@@ -59,11 +43,11 @@ const cutFacts = (
   budget: number,
   capTripped: boolean,
 ): readonly string[] => {
-  // A tripped character cap means about 45,000 characters of full lines, far past
-  // the budget even as compact lines. A tripped count cap means 200 facts, which
-  // fit on compact lines only if statement and tag average 16 characters or
-  // less; real facts run far longer, so lines that fit are treated as carrying no
-  // cap: no closing line, even when the recall tripped one.
+  // A tripped character cap means about `FACT_LINES_CAP` characters of full
+  // lines, far past the budget even as compact lines. A tripped count cap means
+  // 200 facts, which fit on compact lines only if statement and tag average 16
+  // characters or less; real facts run far longer, so lines that fit are treated
+  // as carrying no cap: no closing line, even when the recall tripped one.
   if (totalCost(lines) <= budget) {
     return lines;
   }

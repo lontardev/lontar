@@ -2,6 +2,7 @@ import { SqlClient } from "@effect/sql";
 import type { SqlError } from "@effect/sql/SqlError";
 import { DateTime, Effect, Schema } from "effect";
 import { renderFactLine } from "../domain/fact-line.js";
+import { linesThatFit } from "../domain/line-budget.js";
 import type { TemporalFilter } from "../domain/temporal.js";
 import {
   beliefAt,
@@ -289,17 +290,9 @@ export const recallFacts = (
     const overCount = raw.length > cap;
     const candidates = raw.slice(0, cap).map(toRow);
 
-    // Character cap: accumulate newest-first and stop before crossing the bound.
-    const kept: FactRow[] = [];
-    let used = 0;
-    for (const row of candidates) {
-      const cost = renderFactLine(row).length + 1;
-      if (used + cost > FACT_LINES_CAP) {
-        break;
-      }
-      used += cost;
-      kept.push(row);
-    }
+    // Character cap: the newest facts whose rendered lines fit.
+    const fitting = linesThatFit(candidates.map(renderFactLine), FACT_LINES_CAP).length;
+    const kept = candidates.slice(0, fitting);
 
     const overLines = kept.length < candidates.length;
     const capTripped = overCount || overLines;
