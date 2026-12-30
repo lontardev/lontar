@@ -1,6 +1,7 @@
 import { SqlClient } from "@effect/sql";
 import type { SqlError } from "@effect/sql/SqlError";
 import { DateTime, Effect, Schema } from "effect";
+import { renderFactLine } from "../domain/fact-line.js";
 import type { TemporalFilter } from "../domain/temporal.js";
 import {
   beliefAt,
@@ -22,14 +23,14 @@ import { readList, writeSpace } from "../schema/space-scope.js";
 
 /** Both bounds are tunable; whichever trips first wins (spec section 6). */
 export const FACT_CAP = 200;
-export const TOKEN_CAP = 10_000;
 
 /**
- * Deliberately crude: a character-quarter approximation. The cap exists to keep
- * a dump from blowing the context window, and a tokenizer dependency would cost
- * more than the precision is worth at these volumes.
+ * The most characters of fact lines one recall returns, counted as rendered.
+ * Claude Code shows an MCP text result of up to 50,000 characters whole and only
+ * a 2 KB preview of a longer one (measured on 2.1.358), so this leaves 5,000 for
+ * the reading rule and the cap warning.
  */
-export const estimateTokens = (rendered: string): number => Math.ceil(rendered.length / 4);
+export const FACT_LINES_CAP = 45_000;
 
 export interface FactRow {
   readonly id: FactId;
@@ -284,20 +285,20 @@ export const recallFacts = (
     const overCount = raw.length > cap;
     const candidates = raw.slice(0, cap).map(toRow);
 
-    // Token cap: accumulate newest-first and stop before crossing the bound.
+    // Character cap: accumulate newest-first and stop before crossing the bound.
     const kept: FactRow[] = [];
-    let tokens = 0;
+    let used = 0;
     for (const row of candidates) {
-      const cost = estimateTokens(row.statement) + 1;
-      if (tokens + cost > TOKEN_CAP) {
+      const cost = renderFactLine(row).length + 1;
+      if (used + cost > FACT_LINES_CAP) {
         break;
       }
-      tokens += cost;
+      used += cost;
       kept.push(row);
     }
 
-    const overTokens = kept.length < candidates.length;
-    const capTripped = overCount || overTokens;
+    const overLines = kept.length < candidates.length;
+    const capTripped = overCount || overLines;
 
     if (!capTripped) {
       return { facts: kept, capTripped, warning: null };
@@ -312,8 +313,8 @@ export const recallFacts = (
 
 /**
  * `countFactsBySubject` under current belief. The counts agree with what a
- * subject-filtered recall returns below its cap (recall stops at 200 facts or
- * about 10k tokens; the count does not).
+ * subject-filtered recall returns below its cap (recall stops at `FACT_CAP`
+ * facts or `FACT_LINES_CAP` characters; the count does not).
  */
 export const countCurrentFactsBySubject = (
   scope: SpaceScope,

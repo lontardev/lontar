@@ -22,7 +22,7 @@ import { READING_RULE } from "./reading-rule.js";
 export const SESSION_START_LIMIT = 8_000;
 
 /**
- * `+` when the recall itself tripped its 200-fact or ~10,000-token cap: then
+ * `+` when the recall itself tripped its 200-fact or 45,000-character cap: then
  * the count is a floor, because the store holds more than recall fetched.
  */
 export const moreFactsLine = (hidden: number, capTripped: boolean): string =>
@@ -59,11 +59,11 @@ const cutFacts = (
   budget: number,
   capTripped: boolean,
 ): readonly string[] => {
-  // A tripped token cap means ~40,000 characters of statements, far past the
-  // budget. A tripped count cap means 200 facts, which fit on compact lines
-  // only if statement and tag average 16 characters or less; real facts run
-  // far longer, so lines that fit are treated as carrying no cap: no closing
-  // line, even when the recall tripped one.
+  // A tripped character cap means about 45,000 characters of full lines, far past
+  // the budget even as compact lines. A tripped count cap means 200 facts, which
+  // fit on compact lines only if statement and tag average 16 characters or
+  // less; real facts run far longer, so lines that fit are treated as carrying no
+  // cap: no closing line, even when the recall tripped one.
   if (totalCost(lines) <= budget) {
     return lines;
   }
